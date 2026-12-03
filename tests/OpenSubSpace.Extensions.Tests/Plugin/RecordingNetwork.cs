@@ -7,7 +7,7 @@ using SS.Packets.Game;
 namespace OpenSubSpace.Extensions.Tests.Plugin;
 
 /// <summary>An <see cref="INetwork"/> that records packet handler registrations and what is sent.</summary>
-internal sealed class RecordingNetwork : INetwork
+public sealed class RecordingNetwork : INetwork
 {
     public Dictionary<C2SPacketType, PacketHandler?> Handlers { get; } = [];
 

@@ -7,7 +7,7 @@ using SS.Utilities.Collections;
 namespace OpenSubSpace.Extensions.Tests.Plugin;
 
 /// <summary>An <see cref="IConfigManager"/> serving <c>global.conf</c> settings from a dictionary.</summary>
-internal sealed class FakeConfig(Dictionary<string, string> global) : IConfigManager
+public sealed class FakeConfig(Dictionary<string, string> global) : IConfigManager
 {
     public ConfigHandle Global => null!; // only ever passed back to GetStr
 
@@ -30,7 +30,7 @@ internal sealed class FakeConfig(Dictionary<string, string> global) : IConfigMan
 }
 
 /// <summary>An <see cref="IArenaManager"/> with no arenas; arena data slots are handed out and freed.</summary>
-internal sealed class FakeArenas : IArenaManager
+public sealed class FakeArenas : IArenaManager
 {
     public int ArenaDataAllocated { get; private set; }
 

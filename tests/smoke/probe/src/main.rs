@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! oss-ext-probe <mode> --server HOST:PORT --name NAME [--arena NAME] [--cache DIR] [--timeout SECS]
+//!               [--listen SECS] [--wait-players N]
 //! ```
 //!
 //! Modes, each exiting 0 when its check holds and 1 otherwise:
@@ -20,6 +21,14 @@
 //!   session asks for nothing), ask for an arena that requires it, expect the
 //!   zone to hold the entry, then write a `PACK_WANT` onto the connection and
 //!   expect to be sent into the arena once the pack has been sent.
+//! - `voice-listen`: as `caps`, then listen for `--listen` seconds in the
+//!   arena and expect exactly one Voice Menu `PLAY`, for clip 1.
+//! - `voice-send`: as `caps` but unencrypted; wait for `--wait-players` other
+//!   players, then write `PLAY_REQ` clip 1 and two more requests at once
+//!   (spam), and after the rate interval `PLAY_REQ` clip 4. Expect one
+//!   `PLAY` (clip 1, own pid) and one `NACK` 1, nothing else.
+//! - `voice-classic`: as `classic`, then stay `--listen` seconds and expect no
+//!   extension data at all, and to still be connected.
 //!
 //! Every line it prints starts with `probe:`.
 
@@ -37,11 +46,26 @@ struct Options {
     arena: Option<String>,
     cache: Option<std::path::PathBuf>,
     timeout: Duration,
+    listen: Duration,
+    wait_players: usize,
+}
+
+const VOICE_PACK: &str = "example.voice-menu";
+
+/// A `DATA` frame on `pack_idx`, written straight onto an unencrypted connection.
+fn data_frame(pack_idx: u16, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0x40, 0x01, 0x10, 0x00];
+    f.extend_from_slice(&pack_idx.to_le_bytes());
+    f.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    f.extend_from_slice(payload);
+    f
 }
 
 fn parse() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let mode = args.next().ok_or("mode needed: caps, classic, refused or malformed")?;
+    let mode = args
+        .next()
+        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send or voice-classic")?;
     let mut o = Options {
         mode,
         server: String::new(),
@@ -49,6 +73,8 @@ fn parse() -> Result<Options, String> {
         arena: None,
         cache: None,
         timeout: Duration::from_secs(60),
+        listen: Duration::from_secs(20),
+        wait_players: 0,
     };
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -58,7 +84,17 @@ fn parse() -> Result<Options, String> {
             "--arena" => o.arena = Some(value()?),
             "--cache" => o.cache = Some(value()?.into()),
             "--timeout" => {
-                o.timeout = Duration::from_secs(value()?.parse().map_err(|e| format!("--timeout: {e}"))?)
+                o.timeout =
+                    Duration::from_secs(value()?.parse().map_err(|e| format!("--timeout: {e}"))?)
+            }
+            "--listen" => {
+                o.listen =
+                    Duration::from_secs(value()?.parse().map_err(|e| format!("--listen: {e}"))?)
+            }
+            "--wait-players" => {
+                o.wait_players = value()?
+                    .parse()
+                    .map_err(|e| format!("--wait-players: {e}"))?
             }
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -77,7 +113,9 @@ fn malformed_frames() -> Vec<Vec<u8>> {
         vec![0x40, 0x01, 0x7f, 0x00, 0xff, 0xff, 0x00, 0x00],    // unknown msg
         vec![0x40, 0x01, 0x10, 0x00, 0xff, 0xff, 0x01, 0x00, 1], // DATA on the control index
         vec![0x40, 0x01, 0x03, 0x00, 0xff, 0xff, 0x20, 0x00],    // PACK_WANT, body missing
-        vec![0x40, 0x01, 0x01, 0x00, 0xff, 0xff, 0x05, 0x00, 1, 1, 200, 1, 1], // CAPS, count past the end
+        vec![
+            0x40, 0x01, 0x01, 0x00, 0xff, 0xff, 0x05, 0x00, 1, 1, 200, 1, 1,
+        ], // CAPS, count past the end
         vec![0x40, 0x01, 0x01, 0x01, 0xff, 0xff, 0x00, 0x00],    // long flag in a datagram
         vec![0x40, 0x01, 0x10, 0x00, 0x07, 0x00, 0x00, 0x00],    // DATA on an unassigned index
         vec![0x40, 0x01, 0x02, 0x00, 0xff, 0xff, 0x03, 0x00, 1, 0, 0], // CAPS_ACK sent the wrong way
@@ -104,13 +142,15 @@ fn main() {
 }
 
 fn run(o: &Options) -> bool {
-    let caps = o.mode == "caps" || o.mode == "held";
-    let unencrypted = o.mode == "malformed" || o.mode == "held";
+    let caps = matches!(
+        o.mode.as_str(),
+        "caps" | "held" | "voice-listen" | "voice-send"
+    );
+    let unencrypted = matches!(o.mode.as_str(), "malformed" | "held" | "voice-send");
     let temp_cache = o.cache.is_none();
-    let cache_dir = o
-        .cache
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("oss-ext-probe-{}-{}", o.name, std::process::id())));
+    let cache_dir = o.cache.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("oss-ext-probe-{}-{}", o.name, std::process::id()))
+    });
     if temp_cache {
         let _ = std::fs::remove_dir_all(&cache_dir);
     }
@@ -186,6 +226,13 @@ fn run(o: &Options) -> bool {
     let mut in_arena: Option<String> = None;
     let mut asked_after_junk = false;
     let mut ok = false;
+    let mut voice_idx: Option<u16> = None;
+    let mut plays: Vec<(u8, u16)> = Vec::new();
+    let mut nacks: Vec<u8> = Vec::new();
+    let mut other_data = 0usize;
+    let mut voice_sent_at: Option<Instant> = None;
+    let mut clip4_sent = false;
+    let mut others_since: Option<Instant> = None;
 
     while start.elapsed() < o.timeout && session.state() != State::Closed {
         session.set_local_endpoint(server_ip, bound_port);
@@ -205,7 +252,10 @@ fn run(o: &Options) -> bool {
         while let Some(ev) = session.poll_event() {
             match ev {
                 SessionEvent::Connected => {
-                    println!("probe: connected ({})", session.cipher_name().unwrap_or("?"))
+                    println!(
+                        "probe: connected ({})",
+                        session.cipher_name().unwrap_or("?")
+                    )
                 }
                 SessionEvent::LoggedIn => println!("probe: logged in"),
                 SessionEvent::LoginFailed { message, .. } => {
@@ -239,10 +289,23 @@ fn run(o: &Options) -> bool {
                         return false;
                     }
                     listed = Some(packs.len());
-                    required = packs.iter().filter(|p| p.required || o.mode == "held").map(|p| p.pack.sha256).collect();
+                    voice_idx = packs
+                        .iter()
+                        .find(|p| p.pack.id == VOICE_PACK)
+                        .map(|p| p.pack_idx);
+                    required = packs
+                        .iter()
+                        .filter(|p| p.required || o.mode == "held")
+                        .map(|p| p.pack.sha256)
+                        .collect();
                 }
-                SessionEvent::PackReady { listing, cached, .. } => {
-                    println!("probe: pack ready: {} (from cache: {cached})", listing.pack.id);
+                SessionEvent::PackReady {
+                    listing, cached, ..
+                } => {
+                    println!(
+                        "probe: pack ready: {} (from cache: {cached})",
+                        listing.pack.id
+                    );
                     ready += 1;
                 }
                 SessionEvent::PackFailed { listing, reason } => {
@@ -279,6 +342,23 @@ fn run(o: &Options) -> bool {
                     asked_arena = false;
                     in_arena = None;
                 }
+                SessionEvent::ExtData { pack_idx, payload } => {
+                    match (Some(pack_idx) == voice_idx, payload.as_slice()) {
+                        (true, [0x02, clip, lo, hi, ..]) => {
+                            let pid = u16::from_le_bytes([*lo, *hi]);
+                            println!("probe: voice PLAY clip {clip} from pid {pid}");
+                            plays.push((*clip, pid));
+                        }
+                        (true, [0x03, reason, ..]) => {
+                            println!("probe: voice NACK {reason}");
+                            nacks.push(*reason);
+                        }
+                        _ => {
+                            println!("probe: DATA on pack_idx {pack_idx}: {payload:02x?}");
+                            other_data += 1;
+                        }
+                    }
+                }
                 SessionEvent::Closed(reason) => {
                     println!("probe: disconnected: {reason:?}");
                 }
@@ -310,7 +390,10 @@ fn run(o: &Options) -> bool {
                         f.extend_from_slice(sha);
                         let _ = socket.send(&f);
                     }
-                    println!("probe: entry held; sent PACK_WANT for {} pack(s)", required.len());
+                    println!(
+                        "probe: entry held; sent PACK_WANT for {} pack(s)",
+                        required.len()
+                    );
                     want_sent = true;
                 }
                 if want_sent && playing_at.is_some() {
@@ -327,6 +410,81 @@ fn run(o: &Options) -> bool {
             "classic" => {
                 if playing_at.is_some() {
                     ok = true;
+                }
+            }
+            "voice-listen" | "voice-classic" => {
+                let ready_to_listen = if o.mode == "voice-classic" {
+                    playing_at.is_some()
+                } else {
+                    playing_at.is_some() && listed.is_some_and(|n| ready == n)
+                };
+                if ready_to_listen && voice_sent_at.is_none() {
+                    println!("probe: listening for {}s", o.listen.as_secs());
+                    voice_sent_at = Some(Instant::now()); // listening since
+                }
+                if voice_sent_at.is_some_and(|t| t.elapsed() >= o.listen) {
+                    let want: &[u8] = if o.mode == "voice-classic" { &[] } else { &[1] };
+                    let clips: Vec<u8> = plays.iter().map(|p| p.0).collect();
+                    let connected = session.state() != State::Closed;
+                    ok = clips == want && nacks.is_empty() && other_data == 0 && connected;
+                    println!(
+                        "probe: heard plays {clips:?}, nacks {nacks:?}, other DATA {other_data}, connected {connected}"
+                    );
+                    if !ok {
+                        break;
+                    }
+                }
+            }
+            "voice-send" => {
+                let others = session
+                    .players()
+                    .filter(|p| Some(p.pid) != session.pid())
+                    .count();
+                let ready_here = playing_at.is_some()
+                    && listed.is_some_and(|n| ready == n)
+                    && others >= o.wait_players;
+                if !ready_here {
+                    others_since = None;
+                } else if others_since.is_none() {
+                    others_since = Some(Instant::now());
+                }
+                // Give the others a moment to finish downloading the pack.
+                if voice_sent_at.is_none()
+                    && others_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2))
+                {
+                    let Some(idx) = voice_idx else {
+                        println!("probe: {VOICE_PACK} not offered");
+                        return false;
+                    };
+                    // Clip 1, then two more at once: the rate limit drops those silently.
+                    for clip in [1u8, 2, 3] {
+                        let _ = socket.send(&data_frame(idx, &[0x01, clip]));
+                    }
+                    println!(
+                        "probe: {others} other player(s); sent PLAY_REQ 1, then 2 and 3 at once"
+                    );
+                    voice_sent_at = Some(Instant::now());
+                }
+                if let (Some(at), Some(idx)) = (voice_sent_at, voice_idx) {
+                    if !clip4_sent && at.elapsed() > Duration::from_millis(2300) {
+                        let _ = socket.send(&data_frame(idx, &[0x01, 4]));
+                        println!("probe: sent PLAY_REQ 4");
+                        clip4_sent = true;
+                    }
+                    if at.elapsed() > Duration::from_millis(4000) {
+                        let me = session.pid().map(|p| p as u16);
+                        ok = plays.len() == 1
+                            && plays[0].0 == 1
+                            && Some(plays[0].1) == me
+                            && nacks == [1]
+                            && other_data == 0;
+                        println!(
+                            "probe: plays {plays:?} (own pid {me:?}), nacks {nacks:?}, other DATA {other_data}"
+                        );
+                        if !ok {
+                            break;
+                        }
+                    }
                 }
             }
             "refused" => {
