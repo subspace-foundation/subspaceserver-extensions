@@ -151,12 +151,28 @@ public static class PackPolicy
         return new ArenaPacks(hashes, broken);
     }
 
+    /// <summary>The <c>Extensions:PositionDelay</c> default, in ticks: 20 position packets a second.</summary>
+    public const int DefaultPositionDelay = 5;
+
+    /// <summary>
+    /// The <c>position_rate</c> delay to grant: the longer of the client's offer and the zone's
+    /// <paramref name="zoneDelay"/>, at most 100 ticks. <c>null</c> (not granted) when the client
+    /// didn't offer it or <paramref name="zoneDelay"/> is 0 or less. A grant is never shorter
+    /// than the offer, as the extension-packet page requires.
+    /// </summary>
+    public static byte? GrantPositionDelay(byte? offered, int zoneDelay)
+    {
+        if (offered is not byte offer || zoneDelay <= 0)
+            return null;
+        return (byte)Math.Min(Math.Max(offer, zoneDelay), CapId.PositionRateMax);
+    }
+
     /// <summary>
     /// Builds the answer to a client's first valid <c>CAPS</c>: the catalog, required packs
-    /// first, indexed in order, cut to fit one datagram. Of the capabilities, only
-    /// <c>positions_ext</c> is implemented here, and it is granted when the client offers it
-    /// and <paramref name="positionsExt"/> is set. The answer is checked against the offer
-    /// before it is returned.
+    /// first, indexed in order, cut to fit one datagram. Of the capabilities, <c>positions_ext</c>
+    /// is granted when the client offers it and <paramref name="positionsExt"/> is set, and
+    /// <c>position_rate</c> as <see cref="GrantPositionDelay"/> decides. The answer is checked
+    /// against the offer before it is returned.
     /// </summary>
     /// <param name="capsFrame">The <c>CAPS</c> frame as received.</param>
     /// <param name="caps">Its decoded body.</param>
@@ -164,10 +180,15 @@ public static class PackPolicy
     /// <param name="warn">Called for each pack left out to fit.</param>
     /// <param name="session">The new session, listing what was offered and granted.</param>
     /// <param name="positionsExt">Whether this zone grants <c>positions_ext</c> (<c>Extensions:PositionsExt</c>).</param>
+    /// <param name="positionDelay">The zone's shortest position delay in ticks (<c>Extensions:PositionDelay</c>); 0 grants <c>position_rate</c> to nobody.</param>
     /// <returns>The <c>CAPS_ACK</c> frame, or <c>null</c> if none can be built.</returns>
-    public static byte[]? AnswerCaps(ReadOnlySpan<byte> capsFrame, CapsBody caps, IReadOnlyList<ZonePack> catalog, Action<string> warn, out ExtensionSession? session, bool positionsExt = false)
+    public static byte[]? AnswerCaps(ReadOnlySpan<byte> capsFrame, CapsBody caps, IReadOnlyList<ZonePack> catalog, Action<string> warn, out ExtensionSession? session, bool positionsExt = false, int positionDelay = 0)
     {
-        var granted = new Capabilities { PositionsExt = positionsExt && caps.Caps.PositionsExt };
+        var granted = new Capabilities
+        {
+            PositionsExt = positionsExt && caps.Caps.PositionsExt,
+            PositionRate = GrantPositionDelay(caps.Caps.PositionRate, positionDelay),
+        };
         session = null;
         // Required first (stable), so they survive if the list has to be cut.
         List<ZonePack> packs = [.. catalog.Where(p => p.Required), .. catalog.Where(p => !p.Required)];
