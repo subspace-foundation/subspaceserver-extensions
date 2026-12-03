@@ -153,4 +153,19 @@ public class LuaSandboxTests
         Assert.Equal(11, o.Values[2].Number);
         Assert.Equal("AB", o.Values[3].String);
     }
+
+    [Fact]
+    public void PrintIsBoundedPerLineAndPerSecond()
+    {
+        var sb = NewSandbox();
+        var lines = new List<string>();
+        sb.Effect = e => lines.Add(((PrintEffect)e).Line);
+        sb.Load("function f() for i = 1, 150 do print(string.rep('x', 2000)) end end");
+        sb.Call("f");
+        Assert.Equal(LuaSandbox.PrintLinesPerSecond, lines.Count);
+        Assert.All(lines, l => Assert.Equal(LuaSandbox.PrintLineBytes, l.Length));
+        sb.SetTime(1000);
+        sb.Call("f");
+        Assert.Equal(2 * LuaSandbox.PrintLinesPerSecond, lines.Count);
+    }
 }

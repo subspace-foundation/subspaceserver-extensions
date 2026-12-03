@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! oss-ext-probe <mode> --server HOST:PORT --name NAME [--arena NAME] [--cache DIR] [--timeout SECS]
-//!               [--listen SECS] [--wait-players N]
+//!               [--listen SECS] [--wait-players N] [--expect TEXT]
 //! ```
 //!
 //! Modes, each exiting 0 when its check holds and 1 otherwise:
@@ -29,6 +29,8 @@
 //!   `PLAY` (clip 1, own pid) and one `NACK` 1, nothing else.
 //! - `voice-classic`: as `classic`, then stay `--listen` seconds and expect no
 //!   extension data at all, and to still be connected.
+//! - `greet`: as `classic`, and expect a chat message containing `--expect`
+//!   (a server module's greeting).
 //!
 //! Every line it prints starts with `probe:`.
 
@@ -48,6 +50,7 @@ struct Options {
     timeout: Duration,
     listen: Duration,
     wait_players: usize,
+    expect: Option<String>,
 }
 
 const VOICE_PACK: &str = "example.voice-menu";
@@ -65,7 +68,7 @@ fn parse() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send or voice-classic")?;
+        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send, voice-classic or greet")?;
     let mut o = Options {
         mode,
         server: String::new(),
@@ -75,6 +78,7 @@ fn parse() -> Result<Options, String> {
         timeout: Duration::from_secs(60),
         listen: Duration::from_secs(20),
         wait_players: 0,
+        expect: None,
     };
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -91,6 +95,7 @@ fn parse() -> Result<Options, String> {
                 o.listen =
                     Duration::from_secs(value()?.parse().map_err(|e| format!("--listen: {e}"))?)
             }
+            "--expect" => o.expect = Some(value()?),
             "--wait-players" => {
                 o.wait_players = value()?
                     .parse()
@@ -233,6 +238,7 @@ fn run(o: &Options) -> bool {
     let mut voice_sent_at: Option<Instant> = None;
     let mut clip4_sent = false;
     let mut others_since: Option<Instant> = None;
+    let mut expected_seen = false;
 
     while start.elapsed() < o.timeout && session.state() != State::Closed {
         session.set_local_endpoint(server_ip, bound_port);
@@ -323,6 +329,9 @@ fn run(o: &Options) -> bool {
                     }
                     if text.contains("Downloading the add-on packs") {
                         held_msg = true;
+                    }
+                    if o.expect.as_deref().is_some_and(|e| text.contains(e)) {
+                        expected_seen = true;
                     }
                 }
                 SessionEvent::ArenaList(list) => {
@@ -485,6 +494,11 @@ fn run(o: &Options) -> bool {
                             break;
                         }
                     }
+                }
+            }
+            "greet" => {
+                if playing_at.is_some() && expected_seen {
+                    ok = true;
                 }
             }
             "refused" => {

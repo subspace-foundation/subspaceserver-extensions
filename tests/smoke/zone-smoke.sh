@@ -23,6 +23,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="${1:-$root/artifacts/zone-smoke}"
 module_type="OpenSubSpace.Extensions.Plugin.ExtensionModule"
 voice_type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule"
+lua_type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
 port="${SMOKE_PORT:-47000}"
@@ -56,10 +57,12 @@ config="$zone/conf/Modules.config"
 dll="$module_dir/OpenSubSpace.Extensions.Plugin.dll"
 entry="	<module type=\"$module_type\" path=\"$dll\" />"
 voice_entry="	<module type=\"$voice_type\" path=\"$dll\" />"
-awk -v entry="$entry" -v voice="$voice_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice } { print }' "$config" > "$config.new"
+lua_entry="	<module type=\"$lua_type\" path=\"$dll\" />"
+awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
 grep -q "$voice_type" "$config"
+grep -q "$lua_type" "$config"
 
 # Listen on loopback, on a port away from the default 5000 (often taken on developer machines).
 perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $port\nBindAddress = 127.0.0.1/" "$zone/conf/global.conf"
@@ -70,6 +73,12 @@ mkdir -p "$zone/packs" "$zone/arenas/packs"
 cp "$root/vendor/subspace-extensions/conformance/fixtures/pack-format/voice-menu.zip" "$zone/packs/example.voice-menu-1.0.0.zip"
 printf '\n[ Packs ]\nOptional = example.voice-menu 1.0.0\n' >> "$zone/conf/global.conf"
 printf '#include arenas/(default)/arena.conf\n\n[ Packs ]\nRequired = example.voice-menu 1.0.0\n' > "$zone/arenas/packs/arena.conf"
+
+# Lua server modules in arena "lua": a runaway one first (its enter handler never ends,
+# so the budget stops it each time), then the sample greeting from tests/smoke/lua.
+mkdir -p "$zone/arenas/lua"
+cp -R "$root/tests/smoke/lua" "$zone/lua"
+printf '#include arenas/(default)/arena.conf\n\n[ Lua ]\nModules = runaway greeting\n' > "$zone/arenas/lua/arena.conf"
 
 # ---- the client ----------------------------------------------------------------
 
@@ -99,7 +108,7 @@ dotnet "$work/server/SubspaceServer.dll" "$zone" > "$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 
-loaded="Loaded module \[$voice_type\]"
+loaded="Loaded module \[$lua_type\]"
 for _ in $(seq "$timeout_s"); do
   grep -q "$loaded" "$log" && grep -q "Opened listening socket\|Listening on\|LISTEN" "$log" && break
   grep -q "$loaded" "$log" && sleep 2 && break
@@ -115,7 +124,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule\|VoiceModule" "$log"
+grep -a "ExtensionModule\|VoiceModule\|LuaModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -157,6 +166,13 @@ for who in listen:$listen_pid classic:$classic_pid; do
 done
 cat "$work/VoiceListen.out" "$work/VoiceClassic.out"
 
+run_probe "lua module: greeting on arena enter, beside a runaway module" greet --name LuaProbe --arena lua --expect "Welcome to the Lua arena, LuaProbe"
+run_probe "lua module: the zone still serves a second visitor" greet --name LuaProbe2 --arena lua --expect "visitor #2"
+if ! grep -a -q "runaway: .*budget" "$log"; then
+  echo "FAILED: the runaway module was not reported stopped" >&2
+  failed=1
+fi
+
 step "zone health"
 if ! kill -0 "$pid" 2>/dev/null; then
   echo "FAILED: the zone is not running" >&2
@@ -167,7 +183,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule\|VoiceModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule\|LuaModule" "$log" || true
 
 if [ "$failed" -ne 0 ]; then
   echo "--- server log tail" >&2

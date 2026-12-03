@@ -590,15 +590,37 @@ public sealed class LuaSandbox
         }
     }
 
+    /// <summary>Lines <c>print</c> passes on per host-second; more are dropped.</summary>
+    public const int PrintLinesPerSecond = 100;
+
+    /// <summary>Bytes of one <c>print</c> line passed on; the rest is cut.</summary>
+    public const int PrintLineBytes = 1024;
+
+    private long _printSecond = -1;
+    private int _printLines;
+
     private DynValue Print(ScriptExecutionContext ctx, CallbackArguments args)
     {
         var parts = new string[args.Count];
         for (int i = 0; i < args.Count; i++)
         {
             DynValue s = ToStringValue(ctx, args[i]);
-            parts[i] = s.Type == DataType.String ? LuaBytes.ToText(s.String) : s.ToPrintString();
+            parts[i] = s.Type == DataType.String ? s.String : LuaBytes.FromText(s.ToPrintString());
         }
-        Effect?.Invoke(new PrintEffect(string.Join('\t', parts)));
+
+        // The host keeps print lines outside the script's memory cap, so it bounds them.
+        long second = _now / 1000;
+        if (second != _printSecond)
+        {
+            _printSecond = second;
+            _printLines = 0;
+        }
+        if (++_printLines > PrintLinesPerSecond)
+            return DynValue.Void;
+        string line = string.Join('\t', parts);
+        if (line.Length > PrintLineBytes)
+            line = line[..PrintLineBytes];
+        Effect?.Invoke(new PrintEffect(LuaBytes.ToText(line)));
         return DynValue.Void;
     }
 
