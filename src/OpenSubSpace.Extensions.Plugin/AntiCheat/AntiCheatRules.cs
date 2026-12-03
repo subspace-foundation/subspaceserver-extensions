@@ -22,6 +22,34 @@ public enum Check
     Item,
 }
 
+/// <summary>
+/// SubspaceServer's <c>Misc:CheckFastBombing</c> flags (its own enum is private to its game
+/// module), read the way its config manager reads an enum.
+/// </summary>
+[Flags]
+public enum FastBombing
+{
+    None = 0,
+    Alert = 1,
+    Filter = 2,
+    Kick = 4,
+}
+
+/// <summary>Whether SubspaceServer checks fast bombing in an arena.</summary>
+public static class NativeChecks
+{
+    /// <summary>
+    /// Reads <c>Misc:CheckFastBombing</c> as SubspaceServer does: a number or flag names
+    /// (comma-separated), ignoring case; unset is <see cref="FastBombing.None"/>. A value it
+    /// can't parse is <see cref="FastBombing.None"/> to the server too, and comes back here as
+    /// null so the caller can warn. The check is on for any non-zero value.
+    /// </summary>
+    public static FastBombing? ParseCheckFastBombing(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? FastBombing.None
+            : Enum.TryParse(value, ignoreCase: true, out FastBombing parsed) ? parsed : null;
+}
+
 /// <summary>Names for logs and <c>?trust</c>, as oss-server prints them.</summary>
 public static class CheckNames
 {

@@ -189,7 +189,10 @@ public sealed class AntiCheatModule(
         {
             ad.Config = AcConfig.Load((key, def) => _config.GetInt(ch, "AntiCheat", key, def));
             string? fast = _config.GetStr(ch, "Misc", "CheckFastBombing");
-            ad.NativeBombCheck = !string.IsNullOrWhiteSpace(fast) && fast.Trim() is not ("0" or "None" or "none");
+            FastBombing? native = NativeChecks.ParseCheckFastBombing(fast);
+            if (native is null)
+                _log.LogA(LogLevel.Warn, Name, arena, $"Misc:CheckFastBombing = '{fast}' is not a value the server understands; it treats it as off, so this module checks bombs and mines.");
+            ad.NativeBombCheck = (native ?? FastBombing.None) != FastBombing.None;
             ad.PrivateGreens = [.. new[] { (Prize.Thor, "Thor"), (Prize.Burst, "Burst"), (Prize.Brick, "Brick") }
                 .Where(p => _config.GetInt(ch, "Prize", $"DontShare{p.Item2}", 0) != 0)
                 .Select(p => p.Item1)];
