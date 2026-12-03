@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+    # Task branches too: pull_request events from some accounts start no runs,
+    # and a required check is per commit, so a push run satisfies it. The
+    # "t/**" entry can be dropped once pull_request runs start for every PR.
+    branches: [main, "t/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Named `ci` so the ruleset on main can require it.
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # SubspaceServer, pinned to the commit recorded in the submodule.
+          submodules: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build
+        run: dotnet build SubspaceServerExtensions.slnx -c Release
+      - name: Test (codec, conformance vectors, module loading)
+        run: dotnet test SubspaceServerExtensions.slnx -c Release --no-build
+      - name: Smoke test in a SubspaceServer zone
+        run: tests/smoke/zone-smoke.sh

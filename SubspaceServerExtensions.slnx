@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
+    <Project Path="src/OpenSubSpace.Extensions.Plugin/OpenSubSpace.Extensions.Plugin.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OpenSubSpace.Extensions.Tests/OpenSubSpace.Extensions.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The extension frame codec. No SubspaceServer dependency, so any C# host can use it. -->
+
+</Project>

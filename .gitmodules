@@ -1,0 +1,3 @@
+[submodule "external/SubspaceServer"]
+	path = external/SubspaceServer
+	url = https://github.com/gigamon-dev/SubspaceServer.git
