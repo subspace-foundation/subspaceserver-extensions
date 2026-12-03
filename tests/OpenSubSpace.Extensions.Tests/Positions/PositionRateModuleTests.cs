@@ -174,6 +174,157 @@ public class PositionRateModuleTests : ZoneTestBase
     }
 }
 
+/// <summary>
+/// The cap on fast recipients (<c>Extensions:PositionRateRecipients</c>). Every recipient is
+/// up close at (0, 0) and in the game, so all are tied on distance and the cap keeps the
+/// lowest ids: the players made first.
+/// </summary>
+public abstract class PositionRateCapTestBase : ZoneTestBase
+{
+    /// <summary>The setting, or null to leave it at the default.</summary>
+    protected abstract string? Cap { get; }
+
+    protected override IEnumerable<KeyValuePair<string, string>> Settings =>
+        Cap is null ? [] : [new("Extensions:PositionRateRecipients", Cap)];
+
+    private IPlayerPositionAdvisor _advisor = null!;
+
+    protected async Task LoadBothAsync()
+    {
+        await LoadAsync();
+        Assert.True(await _manager.LoadModuleAsync<PositionRateModule>());
+        _advisor = Assert.Single(_manager.GetAdvisors<IPlayerPositionAdvisor>());
+    }
+
+    private Player InGame(Player p)
+    {
+        PlayerActionCallback.Fire(_manager, p, PlayerAction.EnterGame, null);
+        return p;
+    }
+
+    protected Player Fast()
+    {
+        Player p = _players.NewPlayer(ClientType.Continuum);
+        Receive(p, Frame(ExtCodec.ControlIdx, new CapsBody(1, 1, new Capabilities { PositionRate = 2 }, [])));
+        return InGame(p);
+    }
+
+    protected Player Classic() => InGame(_players.NewPlayer(ClientType.Continuum));
+
+    /// <summary>Updates every 5 ticks from (0, 0); for each recipient, which of them it got.</summary>
+    protected bool[][] Run(Player from, Player[] to)
+    {
+        bool[][] got = [.. to.Select(_ => new bool[4])];
+        uint[] times = [1000, 1005, 1010, 1015];
+        for (int k = 0; k < times.Length; k++)
+        {
+            var pos = new C2S_PositionPacket { X = 0, Y = 0, Time = (ServerTick)times[k] };
+            _advisor.EditPositionPacket(from, ref pos);
+            for (int j = 0; j < to.Length; j++)
+            {
+                C2S_PositionPacket copy = pos;
+                ExtraPositionData extra = new();
+                int extraLength = 0;
+                _advisor.EditIndividualPositionPacket(from, to[j], ref copy, ref extra, ref extraLength);
+                got[j][k] = copy.X >= 0;
+            }
+        }
+        return got;
+    }
+
+    protected static readonly bool[] Every = [true, true, true, true];
+    protected static readonly bool[] DueOnly = [true, false, true, false];
+}
+
+/// <summary>A cap of 2.</summary>
+public class PositionRateCapTests : PositionRateCapTestBase
+{
+    protected override string? Cap => "2";
+
+    [Fact]
+    public async Task Not_due_updates_go_to_the_nearest_fast_recipients_only()
+    {
+        await LoadBothAsync();
+        Player sender = Fast();
+        Player a = Fast(), b = Fast(), c = Fast();
+        Player classic = Classic();
+
+        bool[][] got = Run(sender, [a, b, c, classic]);
+
+        Assert.Equal(Every, got[0]);
+        Assert.Equal(Every, got[1]);
+        Assert.Equal(DueOnly, got[2]);
+        Assert.Equal(DueOnly, got[3]);
+    }
+
+    [Fact]
+    public async Task A_spectator_of_the_sender_is_not_capped_and_takes_no_place()
+    {
+        await LoadBothAsync();
+        Player sender = Fast();
+        Player watcher = Fast();
+        SpectateChangedCallback.Fire(_manager, watcher, sender);
+        Player a = Fast(), b = Fast(), c = Fast();
+
+        bool[][] got = Run(sender, [watcher, a, b, c]);
+
+        Assert.Equal(Every, got[0]);
+        Assert.Equal(Every, got[1]);
+        Assert.Equal(Every, got[2]);
+        Assert.Equal(DueOnly, got[3]);
+    }
+
+    [Fact]
+    public async Task A_player_not_yet_in_the_game_takes_no_place()
+    {
+        await LoadBothAsync();
+        Player sender = Fast();
+        Player entering = _players.NewPlayer(ClientType.Continuum);
+        Receive(entering, Frame(ExtCodec.ControlIdx, new CapsBody(1, 1, new Capabilities { PositionRate = 2 }, [])));
+        Player a = Fast(), b = Fast();
+
+        bool[][] got = Run(sender, [a, b]);
+
+        Assert.Equal(Every, got[0]);
+        Assert.Equal(Every, got[1]);
+    }
+}
+
+/// <summary>With <c>Extensions:PositionRateRecipients = 0</c> there is no cap.</summary>
+public class PositionRateNoCapTests : PositionRateCapTestBase
+{
+    protected override string? Cap => "0";
+
+    [Fact]
+    public async Task Every_fast_recipient_up_close_gets_every_update()
+    {
+        await LoadBothAsync();
+        Player sender = Fast();
+        Player[] to = [Fast(), Fast(), Fast(), Fast()];
+
+        Assert.All(Run(sender, to), g => Assert.Equal(Every, g));
+    }
+}
+
+/// <summary>Without the setting the cap is 32: the 33rd recipient up close gets only due updates.</summary>
+public class PositionRateDefaultCapTests : PositionRateCapTestBase
+{
+    protected override string? Cap => null;
+
+    [Fact]
+    public async Task The_default_cap_is_32()
+    {
+        await LoadBothAsync();
+        Player sender = Fast();
+        Player[] to = [.. Enumerable.Range(0, PositionRateRules.DefaultRecipients + 1).Select(_ => Fast())];
+
+        bool[][] got = Run(sender, to);
+
+        Assert.All(got[..^1], g => Assert.Equal(Every, g));
+        Assert.Equal(DueOnly, got[^1]);
+    }
+}
+
 /// <summary>With <c>Extensions:PositionDelay = 0</c> nobody is granted the rate, so nothing is thinned.</summary>
 public class PositionRateOffTests : ZoneTestBase
 {
