@@ -33,6 +33,7 @@ internal static class VectorJson
         ExtErrorCode.BadPackIdx => "bad_pack_idx",
         ExtErrorCode.Malformed => "malformed",
         ExtErrorCode.NotOffered => "not_offered",
+        ExtErrorCode.UnknownKind => "unknown_kind",
         _ => throw new ArgumentOutOfRangeException(nameof(code)),
     };
 

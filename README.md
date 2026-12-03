@@ -16,9 +16,9 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 
 | Path | What |
 |---|---|
-| `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu and `POS_EXT` codecs. No SubspaceServer dependency. |
+| `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu, `POS_EXT` and `TILE_LAYER` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `TileLayerModule` and `ITileLayer` in `TileLayers/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -56,7 +56,7 @@ and add it to `conf/Modules.config`, after the network module:
 ```
 
 The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionRateModule`,
-`Positions.PositionsExtModule`, `AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
+`Positions.PositionsExtModule`, `TileLayers.TileLayerModule`, `AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
 the same DLL. The anti-cheat module doesn't need the extension module.
 
 ## Packs
@@ -161,6 +161,35 @@ clients' updates in its own advisor:
 ```xml
 <module type="OpenSubSpace.Extensions.Plugin.Positions.PositionRateModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
 ```
+
+## Tile layer (TILE_LAYER)
+
+`TileLayers.TileLayerModule` is the server side of the spec page `tile-layer` (0.1.1): a
+server-owned overlay of map tiles per arena that other modules change at run time through
+`ITileLayer`, sent as `TILE_LAYER` (`msg` `0x11`) to every client granted `tile_layer`. The
+extension module grants `tile_layer` to a client that offers it, unless `global.conf` turns
+it off:
+
+```ini
+[ Extensions ]
+TileLayer = 1   ; the default; 0 grants it to nobody
+```
+
+```csharp
+ITileLayer tiles = broker.GetInterface<ITileLayer>();
+tiles.Set(arena, [new TileChange(512, 300, 5)]); // a wall tile; 0 clears a cell
+tiles.Fill(arena, 100, 200, 1, 4, 1);            // a 1 x 4 wall
+tiles.Reset(arena);                              // clear the whole overlay
+```
+
+Cells hold 0 (no overlay), a wall tile 1–160 or the safe-zone tile 171; anything else is
+refused and changes nothing. A granted client entering an arena is sent the whole overlay
+right after S2C `0x02` (runs of equal cells as `FILL`, the rest as `SET`), then every change
+in the order it was made, reliably, each message within one datagram. The map file and map
+checksum are untouched. Clients that never send `CAPS`, and those not granted `tile_layer`,
+are never sent the message and see no overlay; nothing treats them as cheating. A module that
+simulates movement for granted clients uses `ITileLayer.Effective`. Load it after the
+extension module.
 
 ## Anti-cheat
 

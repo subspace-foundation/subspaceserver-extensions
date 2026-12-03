@@ -24,5 +24,8 @@ These were copied unchanged at commit `616d369d` (see the table for the full id)
 | `conformance/vectors/extension-packet/` | `spec/extension-packet.md` 0.3.0 |
 | `conformance/vectors/position-rate/thin.json` | `spec/position-rate.md` 0.1.0 |
 
+`conformance/vectors/tile-layer/` (`spec/tile-layer.md` 0.1.1) was copied unchanged at
+commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.
+
 The test project runs every case in these files. To update them,
 copy the files from a newer commit, change the commit above, and run the tests.

@@ -35,6 +35,9 @@ public enum ExtErrorCode
     BadPackIdx,
     Malformed,
     NotOffered,
+
+    /// <summary>A message body's <c>kind</c> is not one its spec page defines (<c>TILE_LAYER</c>).</summary>
+    UnknownKind,
 }
 
 /// <summary>A frame was refused. Every error means the frame is dropped.</summary>
