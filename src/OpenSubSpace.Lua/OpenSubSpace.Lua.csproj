@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Lua sandbox (spec page lua-sandbox) and the server module API (lua-server-api) on
+    MoonSharp. No SubspaceServer dependency: the plugin connects it to the zone.
+  -->
+  <ItemGroup>
+    <PackageReference Include="MoonSharp" Version="2.0.0" />
+  </ItemGroup>
+
+</Project>

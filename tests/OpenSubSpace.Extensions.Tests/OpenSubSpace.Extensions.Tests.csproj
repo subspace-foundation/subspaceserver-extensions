@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
     <ProjectReference Include="../../src/OpenSubSpace.Extensions.Plugin/OpenSubSpace.Extensions.Plugin.csproj" />
+    <ProjectReference Include="../../src/OpenSubSpace.Lua/OpenSubSpace.Lua.csproj" />
     <!-- The server assemblies the plugin compiles against. -->
     <ProjectReference Include="../../external/SubspaceServer/src/Core/Core.csproj" />
     <ProjectReference Include="../../external/SubspaceServer/src/Packets/Packets.csproj" />
