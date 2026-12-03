@@ -1,0 +1,17 @@
+diff --git a/src/Core/Modules/Network.cs b/src/Core/Modules/Network.cs
+index 834ddd4..549dd6b 100644
+--- a/src/Core/Modules/Network.cs
++++ b/src/Core/Modules/Network.cs
+@@ -121,7 +121,11 @@ namespace SS.Core.Modules
+         /// <summary>
+         /// The maximum # of packet types to allow.
+         /// </summary>
+-        private const int MaxPacketTypes = 64;
++        /// <remarks>
++        /// Covers every value of the type byte, so that modules can register handlers for
++        /// game packet types above 0x3F (for example, protocol extensions).
++        /// </remarks>
++        private const int MaxPacketTypes = 256;
+ 
+         /// <summary>
+         /// Handlers for 'game' packets that are received.

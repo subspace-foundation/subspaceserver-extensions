@@ -27,5 +27,11 @@ jobs:
         run: dotnet build SubspaceServerExtensions.slnx -c Release
       - name: Test (codec, conformance vectors, module loading)
         run: dotnet test SubspaceServerExtensions.slnx -c Release --no-build
+      # The smoke test's client is built on oss-client's session layer (Rust).
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: artifacts/zone-smoke/rust/oss-client -> target
+          cache-on-failure: true
       - name: Smoke test in a SubspaceServer zone
         run: tests/smoke/zone-smoke.sh

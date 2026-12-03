@@ -1,60 +1,395 @@
-using OpenSubSpace.Extensions;
+using System.Text;
+using OpenSubSpace.Extensions.Plugin.Packs;
 using SS.Core;
+using SS.Core.ComponentAdvisors;
+using SS.Core.ComponentCallbacks;
 using SS.Core.ComponentInterfaces;
 using SS.Packets.Game;
 
 namespace OpenSubSpace.Extensions.Plugin;
 
 /// <summary>
-/// Receives Open SubSpace extension frames (game packet type 0x40) and decodes them.
-/// This is the skeleton: it registers the handler and logs what arrives. The CAPS
-/// handshake and packs build on it.
+/// The server side of the Open SubSpace extension frame (game packet type 0x40): the
+/// <c>CAPS</c> / <c>CAPS_ACK</c> handshake, pack downloads (<c>PACK_WANT</c> answered with
+/// <c>PACK_BLOB</c> in a sized transfer, or <c>PACK_UNAVAILABLE</c>), arena entry for
+/// arenas that require packs, and <c>DATA</c> routed to other modules by pack id
+/// (<see cref="IExtensions"/>).
 /// </summary>
 /// <remarks>
-/// SubspaceServer's game packet handler table covers types 0x00-0x3F, and the network
-/// module ignores <see cref="INetwork.AddPacket"/> for any type above that. Until the
-/// server accepts type 0x40, the registration below is in place but receives nothing;
-/// the module still loads and the codec is exercised by the conformance tests.
+/// <para>
+/// Packs are listed in <c>[Packs]</c>. In <c>global.conf</c> that is the zone's catalog: every
+/// <c>CAPS_ACK</c> offers it, required packs first. In an arena's config it is what the
+/// arena needs, chosen from the catalog by id and version. Archives are read from
+/// <c>Packs:Directory</c> (default <c>packs</c>), named <c>&lt;pack_id&gt;-&lt;version&gt;.zip</c>.
+/// </para>
+/// <para>
+/// An arena with an empty <c>Required</c> admits everyone, and a client that never sent
+/// <c>CAPS</c> is never sent an extension frame. Entering an arena that requires packs waits
+/// until the client holds or has been sent each one. SubspaceServer can refuse an arena
+/// entry but not pause one, so a client still downloading is refused for the moment
+/// (placed elsewhere as for any refusal) and sent to the arena when its packs have been
+/// sent. A client that can't get them is refused the way the server refuses an arena the
+/// player may not enter.
+/// </para>
+/// <para>
+/// SubspaceServer only dispatches game packet types below its handler table size, which
+/// is 64 in releases so far: the server must cover type 0x40 for any frame to arrive.
+/// </para>
 /// </remarks>
 [ModuleInfo("""
-    Open SubSpace extensions: receives and decodes the extension frame (type 0x40).
-    See https://github.com/subspace-foundation/subspaceserver-extensions
+    Open SubSpace extensions: the extension frame (type 0x40), CAPS handshake, pack
+    downloads and pack DATA. See https://github.com/subspace-foundation/subspaceserver-extensions
     """)]
-public sealed class ExtensionModule(INetwork network, ILogManager logManager) : IModule
+public sealed class ExtensionModule(
+    INetwork network,
+    ILogManager logManager,
+    IConfigManager configManager,
+    IPlayerData playerData,
+    IArenaManager arenaManager) : IModule, IExtensions, IArenaAuthorizationAdvisor
 {
     /// <summary>The extension frame's packet type, as SubspaceServer's packet type enum.</summary>
     public const C2SPacketType ExtensionPacketType = (C2SPacketType)ExtCodec.PacketType;
 
+    /// <summary>Default folder for pack archives, relative to the zone directory.</summary>
+    public const string DefaultPackDirectory = "packs";
+
+    private const string Name = nameof(ExtensionModule);
+
     private readonly INetwork _network = network ?? throw new ArgumentNullException(nameof(network));
-    private readonly ILogManager _logManager = logManager ?? throw new ArgumentNullException(nameof(logManager));
+    private readonly ILogManager _log = logManager ?? throw new ArgumentNullException(nameof(logManager));
+    private readonly IConfigManager _config = configManager ?? throw new ArgumentNullException(nameof(configManager));
+    private readonly IPlayerData _playerData = playerData ?? throw new ArgumentNullException(nameof(playerData));
+    private readonly IArenaManager _arenaManager = arenaManager ?? throw new ArgumentNullException(nameof(arenaManager));
+
+    private readonly Dictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
+    private List<ZonePack> _catalog = [];
+
+    private PlayerDataKey<PlayerExt> _pdKey;
+    private ArenaDataKey<ArenaExt> _adKey;
+    private InterfaceRegistrationToken<IExtensions>? _iExtensionsToken;
+    private AdvisorRegistrationToken<IArenaAuthorizationAdvisor>? _advisorToken;
+
+    /// <summary>The packs this zone serves, in catalog order.</summary>
+    public IReadOnlyList<ZonePack> Catalog => _catalog;
 
     bool IModule.Load(IComponentBroker broker)
     {
+        _pdKey = _playerData.AllocatePlayerData<PlayerExt>();
+        _adKey = _arenaManager.AllocateArenaData<ArenaExt>();
+        _catalog = LoadCatalog();
+
+        ArenaActionCallback.Register(broker, Callback_ArenaAction);
         _network.AddPacket(ExtensionPacketType, Packet_Extension);
-        _logManager.LogM(LogLevel.Info, nameof(ExtensionModule), $"Open SubSpace extensions loaded (frame type 0x{ExtCodec.PacketType:X2}, proto {ExtCodec.Proto}).");
+        _advisorToken = broker.RegisterAdvisor<IArenaAuthorizationAdvisor>(this);
+        _iExtensionsToken = broker.RegisterInterface<IExtensions>(this);
+
+        _log.LogM(LogLevel.Info, Name, $"Open SubSpace extensions loaded (frame type 0x{ExtCodec.PacketType:X2}, proto {ExtCodec.Proto}, {_catalog.Count} pack(s)).");
         return true;
     }
 
     bool IModule.Unload(IComponentBroker broker)
     {
+        if (broker.UnregisterInterface(ref _iExtensionsToken) != 0)
+            return false;
+
+        broker.UnregisterAdvisor(ref _advisorToken);
         _network.RemovePacket(ExtensionPacketType, Packet_Extension);
+        ArenaActionCallback.Unregister(broker, Callback_ArenaAction);
+        _arenaManager.FreeArenaData(ref _adKey);
+        _playerData.FreePlayerData(ref _pdKey);
+        _catalog = [];
+        _dataHandlers.Clear();
         return true;
     }
 
-    private void Packet_Extension(Player player, ReadOnlySpan<byte> data, NetReceiveFlags flags)
+    // ---- catalog and arenas ----
+
+    private List<ZonePack> LoadCatalog()
     {
-        if (player is null)
+        ConfigHandle global = _config.Global;
+        PacksSetting? setting = PacksSetting.Parse(
+            _config.GetStr(global, "Packs", "Required"),
+            _config.GetStr(global, "Packs", "Optional"),
+            out PacksError? error);
+        if (setting is null)
+        {
+            _log.LogM(LogLevel.Error, Name, $"global.conf [Packs] {error!.Code}: {error.Message}");
+            return [];
+        }
+
+        string dir = _config.GetStr(global, "Packs", "Directory") is { Length: > 0 } d ? d : DefaultPackDirectory;
+        var catalog = new List<ZonePack>();
+        foreach ((PackRef r, bool required) in setting.Required.Select(r => (r, true)).Concat(setting.Optional.Select(r => (r, false))))
+        {
+            string path = Path.Combine(dir, $"{r.PackId}-{r.Version}.zip");
+            try
+            {
+                ZonePack pack = ZonePack.FromArchive(r, required, File.ReadAllBytes(path));
+                catalog.Add(pack);
+                _log.LogM(LogLevel.Info, Name, $"Pack {r.PackId} {r.Version} loaded ({(required ? "required" : "optional")}, {pack.Blob.Length} bytes).");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExtFrameException)
+            {
+                _log.LogM(LogLevel.Error, Name, $"Pack archive {path} can't be served: {ex.Message}");
+            }
+        }
+        return catalog;
+    }
+
+    private void Callback_ArenaAction(Arena arena, ArenaAction action)
+    {
+        if (!arena.TryGetExtraData(_adKey, out ArenaExt? ad))
             return;
 
+        if (action is ArenaAction.Create or ArenaAction.ConfChanged)
+            ad.Packs = ReadArenaPacks(arena);
+        else if (action == ArenaAction.Destroy)
+            ad.Packs = null;
+    }
+
+    private ArenaPacks ReadArenaPacks(Arena arena)
+    {
+        if (arena.Cfg is not ConfigHandle cfg)
+            return ArenaPacks.None;
+
+        return PackPolicy.ForArena(
+            _config.GetStr(cfg, "Packs", "Required"),
+            _config.GetStr(cfg, "Packs", "Optional"),
+            _catalog,
+            (isError, message) => _log.LogA(isError ? LogLevel.Error : LogLevel.Warn, Name, arena, message));
+    }
+
+    private ArenaPacks PacksOf(Arena arena)
+    {
+        if (!arena.TryGetExtraData(_adKey, out ArenaExt? ad))
+            return ArenaPacks.None;
+
+        // Arenas that were running before the module loaded.
+        return ad.Packs ??= ReadArenaPacks(arena);
+    }
+
+    private ExtensionSession? SessionOf(Player player) =>
+        player.TryGetExtraData(_pdKey, out PlayerExt? pd) ? pd.Session : null;
+
+    // ---- arena entry ----
+
+    bool IArenaAuthorizationAdvisor.IsAuthorizedToEnter(Player player, Arena arena, StringBuilder? errorMessage)
+    {
+        ExtensionSession? session = SessionOf(player);
+        bool isHeld = session?.HeldArena is string held && IsArena(held, arena);
+
+        switch (PackPolicy.Evaluate(PacksOf(arena), session))
+        {
+            case Standing.Ok:
+                if (isHeld)
+                    session!.HeldArena = null;
+                return true;
+
+            case Standing.Waiting:
+                // SubspaceServer can refuse an entry but not pause it. So the player is refused
+                // for now (and placed in another arena as usual), and sent here as soon as the
+                // packs have been sent (ResumeHeldEntry).
+                session!.HeldArena = arena.Name;
+                errorMessage?.Append(PackPolicy.WaitingMessage);
+                _log.LogP(LogLevel.Info, Name, player, $"Entry to {arena.Name} held: required packs downloading.");
+                return false;
+
+            default:
+                if (isHeld)
+                    session!.HeldArena = null;
+                errorMessage?.Append(PackPolicy.RefusalMessage(arena.Name));
+                _log.LogP(LogLevel.Info, Name, player, $"Refused {arena.Name}: required packs.");
+                return false;
+        }
+    }
+
+    private static bool IsArena(string name, Arena arena) => string.Equals(name, arena.Name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Sends a player whose entry was held to that arena, once nothing is left to wait for.</summary>
+    private void ResumeHeldEntry(Player player, ExtensionSession session)
+    {
+        if (session.HeldArena is not string name)
+            return;
+        if (player.Status is not (PlayerState.LoggedIn or PlayerState.Playing))
+            return;
+        if (player.Arena is Arena current && IsArena(name, current))
+        {
+            session.HeldArena = null;
+            return;
+        }
+
+        Arena? arena = _arenaManager.FindArena(name);
+        if (arena is not null && PackPolicy.Evaluate(PacksOf(arena), session) == Standing.Waiting)
+            return;
+
+        // Ok or refused: the server's arena entry decides again, without the hold.
+        session.HeldArena = null;
+        _log.LogP(LogLevel.Info, Name, player, $"Required packs sent; sending to {name}.");
+        _arenaManager.SendToArena(player, name, 0, 0);
+    }
+
+    // ---- packets ----
+
+    private void Packet_Extension(Player player, ReadOnlySpan<byte> data, NetReceiveFlags flags)
+    {
+        if (player is null || !player.TryGetExtraData(_pdKey, out PlayerExt? pd))
+            return;
+
+        ExtFrame frame;
         try
         {
-            ExtFrame frame = ExtCodec.Decode(data, FrameVia.Datagram);
-            _logManager.LogP(LogLevel.Drivel, nameof(ExtensionModule), player, $"Extension frame {frame.Msg} on pack_idx {frame.PackIdx}.");
+            frame = ExtCodec.Decode(data, FrameVia.Datagram);
         }
         catch (ExtFrameException ex)
         {
             // Every error means the frame is dropped; never disconnect for it.
-            _logManager.LogP(LogLevel.Drivel, nameof(ExtensionModule), player, $"Dropped extension frame: {ex.Code}.");
+            _log.LogP(LogLevel.Drivel, Name, player, $"Extension frame dropped: {ex.Code}.");
+            return;
         }
+
+        switch (frame.Body)
+        {
+            case CapsBody caps:
+                OnCaps(player, pd, data, caps);
+                break;
+            case var _ when pd.Session is null:
+                // Nothing but CAPS before the handshake.
+                _log.LogP(LogLevel.Drivel, Name, player, $"Extension frame {frame.Msg} before CAPS dropped.");
+                break;
+            case PackWantBody want:
+                OnPackWant(player, pd.Session, want.Sha256);
+                break;
+            case DataBody d:
+                OnData(player, pd.Session, frame.PackIdx, d.Data);
+                break;
+            default:
+                // Server-to-client messages sent the wrong way are ignored.
+                break;
+        }
+    }
+
+    private void OnCaps(Player player, PlayerExt pd, ReadOnlySpan<byte> capsFrame, CapsBody caps)
+    {
+        if (pd.Session is not null)
+            return; // a later CAPS in the same session is ignored
+
+        byte[]? ack;
+        ExtensionSession? session;
+        try
+        {
+            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session);
+        }
+        catch (ExtFrameException ex)
+        {
+            _log.LogP(LogLevel.Error, Name, player, $"CAPS_ACK would grant what wasn't offered ({ex.Code}); not sent.");
+            return;
+        }
+
+        if (ack is null || session is null)
+        {
+            _log.LogP(LogLevel.Warn, Name, player, "Can't build a CAPS_ACK.");
+            return;
+        }
+
+        pd.Session = session;
+        _network.SendToOne(player, ack, NetSendFlags.Reliable);
+        _log.LogP(LogLevel.Info, Name, player, $"CAPS answered: {session.Offered.Count} pack(s) offered.");
+    }
+
+    private void OnPackWant(Player player, ExtensionSession session, byte[] sha256)
+    {
+        ZonePack? pack = session.Find(sha256);
+        if (pack is null)
+        {
+            // Only hashes offered to this client are served.
+            byte[] unavailable = ExtCodec.Encode(
+                new ExtFrame(ExtCodec.ControlIdx, Long: false, new PackUnavailableBody(sha256, 1)),
+                FrameVia.Datagram);
+            _network.SendToOne(player, unavailable, NetSendFlags.Reliable);
+            _log.LogP(LogLevel.Drivel, Name, player, "PACK_WANT for a hash not offered: PACK_UNAVAILABLE.");
+            return;
+        }
+
+        if (!_network.SendSized(player, pack.Blob.Length, CopyBlob, pack.Blob))
+        {
+            _log.LogP(LogLevel.Warn, Name, player, $"Pack {pack.PackId} couldn't be queued for sending.");
+            return;
+        }
+
+        session.MarkSent(sha256);
+        _log.LogP(LogLevel.Info, Name, player, $"Pack {pack.PackId} sent ({pack.Blob.Length} bytes).");
+        ResumeHeldEntry(player, session);
+    }
+
+    private static void CopyBlob(byte[] blob, int offset, Span<byte> dest)
+    {
+        if (dest.Length > 0)
+            blob.AsSpan(offset, dest.Length).CopyTo(dest);
+    }
+
+    private void OnData(Player player, ExtensionSession session, ushort packIdx, byte[] payload)
+    {
+        if (packIdx >= session.Offered.Count)
+        {
+            _log.LogP(LogLevel.Drivel, Name, player, $"DATA on an unassigned pack_idx {packIdx} dropped.");
+            return;
+        }
+
+        string packId = session.Offered[packIdx].PackId;
+        if (_dataHandlers.TryGetValue(packId, out ExtensionDataHandler? handler) && handler is not null)
+            handler(player, payload);
+    }
+
+    // ---- IExtensions ----
+
+    void IExtensions.AddDataHandler(string packId, ExtensionDataHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        _dataHandlers[packId] = _dataHandlers.GetValueOrDefault(packId) + handler;
+    }
+
+    void IExtensions.RemoveDataHandler(string packId, ExtensionDataHandler handler)
+    {
+        if (_dataHandlers.TryGetValue(packId, out ExtensionDataHandler? d))
+            _dataHandlers[packId] = d - handler;
+    }
+
+    bool IExtensions.SendData(Player player, string packId, ReadOnlySpan<byte> payload)
+    {
+        if (SessionOf(player) is not ExtensionSession session)
+            return false;
+
+        int idx = session.IndexOf(packId);
+        if (idx < 0)
+            return false;
+
+        byte[] frame;
+        try
+        {
+            frame = ExtCodec.Encode(new ExtFrame((ushort)idx, Long: false, new DataBody(payload.ToArray())), FrameVia.Datagram);
+        }
+        catch (ExtFrameException ex)
+        {
+            _log.LogP(LogLevel.Warn, Name, player, $"Pack {packId} DATA can't be sent: {ex.Code}.");
+            return false;
+        }
+
+        _network.SendToOne(player, frame, NetSendFlags.Reliable);
+        return true;
+    }
+
+    bool IExtensions.HasPack(Player player, string packId) =>
+        SessionOf(player) is ExtensionSession s && s.Offered.Any(p => p.PackId == packId && s.Has(p.Sha256));
+
+    // ---- per-player and per-arena data ----
+
+    private sealed class PlayerExt
+    {
+        public ExtensionSession? Session;
+    }
+
+    private sealed class ArenaExt
+    {
+        public ArenaPacks? Packs;
     }
 }
