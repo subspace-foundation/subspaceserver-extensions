@@ -66,6 +66,7 @@ public sealed class ExtensionModule(
     private readonly ConcurrentDictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
     private List<ZonePack> _catalog = [];
     private bool _grantPositionsExt;
+    private bool _grantTileLayer;
 
     private PlayerDataKey<PlayerExt> _pdKey;
     private ArenaDataKey<ArenaExt> _adKey;
@@ -81,6 +82,7 @@ public sealed class ExtensionModule(
         _adKey = _arenaManager.AllocateArenaData<ArenaExt>();
         _catalog = LoadCatalog();
         _grantPositionsExt = _config.GetInt(_config.Global, "Extensions", "PositionsExt", 1) != 0;
+        _grantTileLayer = _config.GetInt(_config.Global, "Extensions", "TileLayer", 1) != 0;
 
         ArenaActionCallback.Register(broker, Callback_ArenaAction);
         _network.AddPacket(ExtensionPacketType, Packet_Extension);
@@ -298,7 +300,7 @@ public sealed class ExtensionModule(
         ExtensionSession? session;
         try
         {
-            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session, _grantPositionsExt);
+            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session, _grantPositionsExt, _grantTileLayer);
         }
         catch (ExtFrameException ex)
         {
@@ -318,7 +320,7 @@ public sealed class ExtensionModule(
         pd.Session = session;
         _network.SendToOne(player, ack, NetSendFlags.Reliable);
         _log.LogP(LogLevel.Info, Name, player,
-            $"CAPS answered: {session.Offered.Count} pack(s) offered{(session.Granted.PositionsExt ? ", positions_ext granted" : "")}.");
+            $"CAPS answered: {session.Offered.Count} pack(s) offered{(session.Granted.PositionsExt ? ", positions_ext granted" : "")}{(session.Granted.TileLayer ? ", tile_layer granted" : "")}.");
     }
 
     private void OnPackWant(Player player, ExtensionSession session, byte[] sha256)
