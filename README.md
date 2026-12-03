@@ -17,7 +17,7 @@ module runs sandboxed server module scripts per arena.
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame and Voice Menu codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `ViewCapModule` and its rules in `ViewCap/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -184,6 +184,37 @@ provides its own:
 - The instruction budget counts VM instructions through MoonSharp's debugger hook;
   memory is counted as bytes allocated during the call plus the size of the script's
   globals, so it is an estimate rather than the live heap.
+
+## View cap
+
+`ViewCapModule` matches oss-server's arena view cap. `Misc:MaxViewWidth` and
+`Misc:MaxViewHeight` (game pixels, 0 = no cap, the default) bound how much of the map a
+client is relayed, however large its window. It needs no other plugin module:
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.ViewCap.ViewCapModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
+
+```ini
+[ Misc ]
+MaxViewWidth = 1024
+MaxViewHeight = 768
+```
+
+- **Relay.** SubspaceServer relays a position to a recipient within its `Xres + Yres`.
+  Under a cap, a position advisor drops what lies beyond
+  `min(Xres, MaxViewWidth) + min(Yres, MaxViewHeight)`, so a large window is relayed what a
+  window the cap's size is. Weapon range, spectators and turrets of the sender, mines,
+  flashes, safe-zone transitions, the antiwarp and radar shares, and see-all bots keep
+  SubspaceServer's rules. The two shares are random in SubspaceServer; the module rolls its
+  own at the same odds.
+- **To clients.** The cap goes out in the settings packet, in the zone-wide 16-bit slots
+  `Unused:Unused2` (width) and `Unused:Unused1` (height), as arena overrides written only
+  for an axis that is capped. With no cap the packet is byte for byte unchanged. Players
+  in the arena are sent their settings again when the cap changes.
+- Negative values mean no cap; values above 65535 are clamped. SubspaceServer's own
+  `Misc:MaxXres`/`MaxYres`, which refuse a ship to a client whose screen is too large, are
+  a different setting and are left alone.
 
 ## Packet type 0x40 in SubspaceServer
 
