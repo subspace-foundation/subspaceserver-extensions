@@ -31,6 +31,7 @@ module_type="OpenSubSpace.Extensions.Plugin.ExtensionModule"
 voice_type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule"
 lua_type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule"
 posext_type="OpenSubSpace.Extensions.Plugin.Positions.PositionsExtModule"
+anticheat_type="OpenSubSpace.Extensions.Plugin.AntiCheat.AntiCheatModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
 port="${SMOKE_PORT:-47000}"
@@ -66,12 +67,18 @@ entry="	<module type=\"$module_type\" path=\"$dll\" />"
 voice_entry="	<module type=\"$voice_type\" path=\"$dll\" />"
 lua_entry="	<module type=\"$lua_type\" path=\"$dll\" />"
 posext_entry="	<module type=\"$posext_type\" path=\"$dll\" />"
-awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v posext="$posext_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print posext } { print }' "$config" > "$config.new"
+anticheat_entry="	<module type=\"$anticheat_type\" path=\"$dll\" />"
+awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v posext="$posext_entry" -v anticheat="$anticheat_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print posext; print anticheat } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
 grep -q "$voice_type" "$config"
 grep -q "$lua_type" "$config"
 grep -q "$posext_type" "$config"
+grep -q "$anticheat_type" "$config"
+
+# Anti-cheat on, log-only, in every arena: the honest clients below must never be specced or
+# kicked, and its handlers must log no exception (step 9).
+printf '\n[ AntiCheat ]\nEnabled = 1\n' >> "$zone/arenas/(default)/arena.conf"
 
 # Listen on loopback, on a port away from the default 5000 (often taken on developer machines).
 perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $port\nBindAddress = 127.0.0.1/" "$zone/conf/global.conf"
@@ -121,7 +128,7 @@ pid=$!
 stop_zone() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
 trap stop_zone EXIT
 
-loaded="Loaded module \[$posext_type\]"
+loaded="Loaded module \[$anticheat_type\]"
 for _ in $(seq "$timeout_s"); do
   grep -q "$loaded" "$log" && grep -q "Opened listening socket\|Listening on\|LISTEN" "$log" && break
   grep -q "$loaded" "$log" && sleep 2 && break
@@ -137,7 +144,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule" "$log"
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|AntiCheatModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -240,7 +247,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|AntiCheatModule" "$log" || true
 
 # A new version of the pack: the zone restarts offering 1.0.1, and a client whose cache
 # holds 1.0.0 downloads it again.
