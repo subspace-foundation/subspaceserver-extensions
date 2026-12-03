@@ -23,6 +23,7 @@
       <ExcludeAssets>all</ExcludeAssets>
     </ProjectReference>
     <ProjectReference Include="../OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
+    <ProjectReference Include="../OpenSubSpace.Lua/OpenSubSpace.Lua.csproj" />
   </ItemGroup>
 
 </Project>

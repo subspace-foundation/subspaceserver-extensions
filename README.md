@@ -9,16 +9,18 @@ The extension module answers `CAPS`, serves the zone's packs, holds arena entry 
 client has the packs an arena requires, and routes `DATA` frames to other modules. Classic
 clients (Continuum, or any client that never sends `CAPS`) play as before in arenas that
 require no packs. The voice module serves the Voice Menu pack on top of it. The Lua
-runtime builds on both.
+module runs sandboxed server module scripts per arena.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame and Voice Menu codecs. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`. |
+| `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
+| `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
 | `tests/smoke/probe/` | `oss-ext-probe`, the smoke test's client, built on oss-client's session layer at the commit in `tests/smoke/pins.env`. |
 | `patches/subspaceserver/` | Changes SubspaceServer needs for the module to receive `0x40` (see below). |
 | `vendor/subspace-extensions/` | Conformance vectors copied from subspace-extensions, with the commit they came from. |
@@ -122,6 +124,67 @@ Interval = 200
 
 The behaviour matches oss-server's `voice` module.
 
+## Lua server modules
+
+`LuaModule` runs server module scripts (spec pages `lua-sandbox` and `lua-server-api`):
+Lua reacting to players entering and leaving, to pack `DATA`, and allowing or denying
+ship and freq changes, each in its own sandbox. Load it after the extension module:
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
+
+An arena lists its modules, each optionally tied to a pack:
+
+```ini
+; arena.conf
+[ Lua ]
+Modules = greeting shop:example.shop
+; global.conf, optional
+[ Lua ]
+Directory = lua
+StoreDirectory = data/lua
+```
+
+A module's files are `lua/<name>/main.lua` and, for `require`, `lua/<name>/scripts/`.
+Its saved data (`store`) is `data/lua/<arena>/<name>.json`. Modules start and stop with
+their arena; when the arena's configuration changes they reload from disk, and a failed
+reload keeps the running version. A sample:
+
+```lua
+on('player.enter', function(p)
+  server.message(p.pid, 'Welcome, ' .. p.name)
+end)
+on('ship_change.request', function(p, ship)
+  return ship ~= 7 -- no Sharks here
+end)
+```
+
+The sandbox gives each call an instruction budget (100,000) and a memory cap (12 MiB);
+a script over either is stopped with an error it cannot catch, and the zone keeps
+running. Three overruns within a minute disable the module until it is reloaded; a
+disabled or failing module never blocks a request. Strings, patterns, sources and timers
+are capped as the spec says. The tests run every `lua-sandbox` and `lua-server-api`
+vector; the `lua-client-api` ones are for client packs.
+
+### MoonSharp and the spec
+
+MoonSharp 2.0 implements Lua 5.2. Where it differs from the sandbox spec, the host
+provides its own:
+
+- `error`, `pcall`, `xpcall`: errors carry any value, and the budget and memory errors
+  pass through them uncaught.
+- `tostring` and `pairs`: MoonSharp's own fail when called from another host function
+  (`pcall(tostring, t)` with `__tostring`).
+- `string.byte`, `string.char`: strings are bytes (MoonSharp's encode characters).
+- `string.find`, `match`, `gmatch`, `gsub`: a port of Lua's matcher. MoonSharp's
+  fails with "pattern too complex" past 200 steps.
+- `string.lower`, `upper`: ASCII only.
+- `tonumber`: reads `0x` hexadecimal without a base.
+- The instruction budget counts VM instructions through MoonSharp's debugger hook;
+  memory is counted as bytes allocated during the call plus the size of the script's
+  globals, so it is an estimate rather than the live heap.
+
 ## Packet type 0x40 in SubspaceServer
 
 SubspaceServer keeps game packet handlers in a table for types `0x00`–`0x3F`.
@@ -146,7 +209,10 @@ until SubspaceServer handles these types itself.
 7. Voice Menu: two clients with the pack both get `PLAY` for clip 1; the sender's spam
    is dropped and clip 4 is answered with `NACK` to the sender alone; a classic client
    in the same arena gets nothing and stays connected;
-8. the zone is still running and logged no exception.
+8. Lua: a client entering the `lua` arena is greeted by the sample module, beside a
+   runaway module the budget stops; a second visitor is counted from the module's
+   saved data;
+9. the zone is still running and logged no exception.
 
 ## Licence
 

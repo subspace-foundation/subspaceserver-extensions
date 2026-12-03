@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
     <Project Path="src/OpenSubSpace.Extensions.Plugin/OpenSubSpace.Extensions.Plugin.csproj" />
+    <Project Path="src/OpenSubSpace.Lua/OpenSubSpace.Lua.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenSubSpace.Extensions.Tests/OpenSubSpace.Extensions.Tests.csproj" />
