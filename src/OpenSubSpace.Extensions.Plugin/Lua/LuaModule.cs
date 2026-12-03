@@ -116,6 +116,7 @@ public sealed class LuaModule(
         string dir = _config.GetStr(_config.Global, "Lua", "Directory") is { Length: > 0 } d ? d : "lua";
         string storeDir = _config.GetStr(_config.Global, "Lua", "StoreDirectory") is { Length: > 0 } s ? s : Path.Combine("data", "lua");
 
+        bool startTimer = false, stopTimer = false;
         lock (al)
         {
             // Stop modules no longer listed, or whose pack changed.
@@ -151,27 +152,34 @@ public sealed class LuaModule(
             if (al.Hosts.Count > 0 && al.AdvisorToken is null)
             {
                 al.AdvisorToken = arena.RegisterAdvisor<IFreqManagerEnforcerAdvisor>(new RequestAdvisor(al));
-                _timer.SetTimer(Timer_Tick, TickMs, TickMs, al, arena);
+                startTimer = true;
             }
             else if (al.Hosts.Count == 0 && al.AdvisorToken is not null)
             {
                 arena.UnregisterAdvisor(ref al.AdvisorToken);
-                _timer.ClearTimer<ArenaLua>(Timer_Tick, arena);
+                stopTimer = true;
             }
         }
+
+        // Outside the arena lock: ClearTimer waits for a tick in progress, which takes it.
+        if (startTimer)
+            _timer.SetTimer(Timer_Tick, TickMs, TickMs, al, arena);
+        if (stopTimer)
+            _timer.ClearTimer<ArenaLua>(Timer_Tick, arena);
     }
 
     private void StopArena(Arena arena)
     {
         if (!arena.TryGetExtraData(_adKey, out ArenaLua? al))
             return;
+        // Outside the arena lock: ClearTimer waits for a tick in progress, which takes it.
+        _timer.ClearTimer<ArenaLua>(Timer_Tick, arena);
         lock (al)
         {
             foreach (LuaModuleHost host in al.Hosts.ToList())
                 StopHost(arena, al, host);
             if (al.AdvisorToken is not null)
                 arena.UnregisterAdvisor(ref al.AdvisorToken);
-            _timer.ClearTimer<ArenaLua>(Timer_Tick, arena);
             lock (al.PlayersLock)
                 al.Players.Clear();
         }
@@ -297,7 +305,8 @@ public sealed class LuaModule(
 
     /// <remarks>
     /// Lock order: <c>ArenaLua</c> (the host list), then a host's own lock, then
-    /// <see cref="PlayersLock"/>. Scripts reach only <see cref="PlayersLock"/> (through
+    /// <see cref="PlayersLock"/>. The main-loop timer is set and cleared with none held,
+    /// since clearing it waits for a tick in progress. Scripts reach only <see cref="PlayersLock"/> (through
     /// <c>server.players()</c>), which is a leaf: nothing is called while it is held.
     /// </remarks>
     private sealed class ArenaLua
