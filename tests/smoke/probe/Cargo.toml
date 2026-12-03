@@ -1,0 +1,17 @@
+# A test client for tests/smoke/zone-smoke.sh, built on oss-client's own session
+# layer. The smoke script copies this crate into a pinned oss-client checkout
+# (crates/oss-ext-probe), where it builds as a workspace member.
+[package]
+name = "oss-ext-probe"
+description = "Smoke-test client: extension handshake, pack download, classic entry, malformed frames"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[dependencies]
+oss-session.workspace = true
+oss-proto.workspace = true
+
+[lints]
+workspace = true

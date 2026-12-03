@@ -8,6 +8,8 @@ at commit `5ce6b0f76ee9ecba149701791c3ba1ebeca2c671`, under that repository's MI
 | Path | Spec page |
 |---|---|
 | `conformance/vectors/extension-packet/` | `spec/extension-packet.md` 0.1.0 |
+| `conformance/vectors/pack-format/zone-declaration.json` | `spec/pack-format.md` 0.1.0, the `[Packs]` setting |
+| `conformance/fixtures/pack-format/voice-menu.zip` | a valid pack (invented), served by the tests and the zone smoke test |
 
-The test project runs every case in these files against the C# codec. To update them,
+The test project runs every case in these files. To update them,
 copy the files from a newer commit, change the commit above, and run the tests.
