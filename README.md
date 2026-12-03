@@ -18,7 +18,7 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu and `POS_EXT` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -123,7 +123,7 @@ weapon word, the bounty and the latency, with coordinates at full precision (pix
 
 Clients that never send `CAPS`, and those not granted `positions_ext`, are relayed exactly
 as before. Load it after the extension module. Other position advisors loaded after it don't
-see the updates it takes for `POS_EXT` clients.
+see the updates it takes for `POS_EXT` clients, so load `ViewCapModule` (see View cap) before it.
 
 ## Voice Menu
 
@@ -214,6 +214,40 @@ provides its own:
 - The instruction budget counts VM instructions through MoonSharp's debugger hook;
   memory is counted as bytes allocated during the call plus the size of the script's
   globals, so it is an estimate rather than the live heap.
+
+## View cap
+
+`ViewCapModule` matches oss-server's arena view cap. `Misc:MaxViewWidth` and
+`Misc:MaxViewHeight` (game pixels, 0 = no cap, the default) bound how much of the map a
+client is relayed, however large its window. It needs no other plugin module, but load it
+**before** `PositionsExtModule`: both are position advisors, which run in load order, and
+`POS_EXT` takes its clients' updates in its own advisor, so a cap loaded after it would not
+apply to them.
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.ViewCap.ViewCapModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
+
+```ini
+[ Misc ]
+MaxViewWidth = 1024
+MaxViewHeight = 768
+```
+
+- **Relay.** SubspaceServer relays a position to a recipient within its `Xres + Yres`.
+  Under a cap, a position advisor drops what lies beyond
+  `min(Xres, MaxViewWidth) + min(Yres, MaxViewHeight)`, so a large window is relayed what a
+  window the cap's size is. Weapon range, spectators and turrets of the sender, mines,
+  flashes, safe-zone transitions, the antiwarp and radar shares, and see-all bots keep
+  SubspaceServer's rules. The two shares are random in SubspaceServer; the module rolls its
+  own at the same odds.
+- **To clients.** The cap goes out in the settings packet, in the zone-wide 16-bit slots
+  `Unused:Unused2` (width) and `Unused:Unused1` (height), as arena overrides written only
+  for an axis that is capped. With no cap the packet is byte for byte unchanged. Players
+  in the arena are sent their settings again when the cap changes.
+- Negative values mean no cap; values above 65535 are clamped. SubspaceServer's own
+  `Misc:MaxXres`/`MaxYres`, which refuse a ship to a client whose screen is too large, are
+  a different setting and are left alone.
 
 ## Packet type 0x40 in SubspaceServer
 
