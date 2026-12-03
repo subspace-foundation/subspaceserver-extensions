@@ -21,6 +21,12 @@ public sealed class ExtensionSession
     /// </summary>
     public string? HeldArena { get; set; }
 
+    /// <summary>
+    /// Set when an entry is held: the server is about to place the player in another arena,
+    /// and that entry must not replace the held one.
+    /// </summary>
+    public bool HeldPlacing { get; set; }
+
     /// <summary>The client listed it in <c>CAPS</c>, or it was sent with <c>PACK_BLOB</c>.</summary>
     public bool Has(byte[] sha256) => _held.Contains(Key(sha256)) || _sent.Contains(Key(sha256));
 

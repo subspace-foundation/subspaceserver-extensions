@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using OpenSubSpace.Extensions.Plugin.Packs;
 using SS.Core;
@@ -61,7 +62,8 @@ public sealed class ExtensionModule(
     private readonly IPlayerData _playerData = playerData ?? throw new ArgumentNullException(nameof(playerData));
     private readonly IArenaManager _arenaManager = arenaManager ?? throw new ArgumentNullException(nameof(arenaManager));
 
-    private readonly Dictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
+    // Read on the network thread, changed by other modules on theirs.
+    private readonly ConcurrentDictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
     private List<ZonePack> _catalog = [];
 
     private PlayerDataKey<PlayerExt> _pdKey;
@@ -178,6 +180,17 @@ public sealed class ExtensionModule(
         ExtensionSession? session = SessionOf(player);
         bool isHeld = session?.HeldArena is string held && IsArena(held, arena);
 
+        // Entering another arena replaces an entry still held, except the entry Core makes
+        // right after holding one, into the arena it places the player in meanwhile. (Core
+        // checks that arena once without a message buffer, then enters it with one.)
+        if (session is not null && errorMessage is not null && !isHeld)
+        {
+            if (session.HeldPlacing)
+                session.HeldPlacing = false;
+            else
+                session.HeldArena = null;
+        }
+
         switch (PackPolicy.Evaluate(PacksOf(arena), session))
         {
             case Standing.Ok:
@@ -189,7 +202,11 @@ public sealed class ExtensionModule(
                 // SubspaceServer can refuse an entry but not pause it. So the player is refused
                 // for now (and placed in another arena as usual), and sent here as soon as the
                 // packs have been sent (ResumeHeldEntry).
-                session!.HeldArena = arena.Name;
+                if (errorMessage is not null)
+                {
+                    session!.HeldArena = arena.Name;
+                    session.HeldPlacing = true;
+                }
                 errorMessage?.Append(PackPolicy.WaitingMessage);
                 _log.LogP(LogLevel.Info, Name, player, $"Entry to {arena.Name} held: required packs downloading.");
                 return false;
@@ -215,6 +232,7 @@ public sealed class ExtensionModule(
         if (player.Arena is Arena current && IsArena(name, current))
         {
             session.HeldArena = null;
+            session.HeldPlacing = false;
             return;
         }
 
@@ -224,6 +242,7 @@ public sealed class ExtensionModule(
 
         // Ok or refused: the server's arena entry decides again, without the hold.
         session.HeldArena = null;
+        session.HeldPlacing = false;
         _log.LogP(LogLevel.Info, Name, player, $"Required packs sent; sending to {name}.");
         _arenaManager.SendToArena(player, name, 0, 0);
     }
@@ -345,13 +364,12 @@ public sealed class ExtensionModule(
     void IExtensions.AddDataHandler(string packId, ExtensionDataHandler handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        _dataHandlers[packId] = _dataHandlers.GetValueOrDefault(packId) + handler;
+        _dataHandlers.AddOrUpdate(packId, handler, (_, d) => d + handler);
     }
 
     void IExtensions.RemoveDataHandler(string packId, ExtensionDataHandler handler)
     {
-        if (_dataHandlers.TryGetValue(packId, out ExtensionDataHandler? d))
-            _dataHandlers[packId] = d - handler;
+        _dataHandlers.AddOrUpdate(packId, (ExtensionDataHandler?)null, (_, d) => d - handler);
     }
 
     bool IExtensions.SendData(Player player, string packId, ReadOnlySpan<byte> payload)
