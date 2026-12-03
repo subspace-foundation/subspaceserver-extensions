@@ -15,5 +15,8 @@ at commit `5ce6b0f76ee9ecba149701791c3ba1ebeca2c671`, under that repository's MI
 | `conformance/fixtures/lua-sandbox/` | the sandbox's source-size cases |
 | `conformance/fixtures/pack-format/voice-menu.zip` | a valid pack (invented), served by the tests and the zone smoke test |
 
+`conformance/vectors/positions-ext/` (`spec/positions-ext.md` 0.1.0) was copied unchanged
+at commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.
+
 The test project runs every case in these files. To update them,
 copy the files from a newer commit, change the commit above, and run the tests.

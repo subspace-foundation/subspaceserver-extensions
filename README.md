@@ -9,15 +9,16 @@ The extension module answers `CAPS`, serves the zone's packs, holds arena entry 
 client has the packs an arena requires, and routes `DATA` frames to other modules. Classic
 clients (Continuum, or any client that never sends `CAPS`) play as before in arenas that
 require no packs. The voice module serves the Voice Menu pack on top of it. The Lua
-module runs sandboxed server module scripts per arena.
+module runs sandboxed server module scripts per arena. The positions module relays
+positions as `POS_EXT` to clients granted `positions_ext`.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/OpenSubSpace.Extensions/` | The extension frame and Voice Menu codecs. No SubspaceServer dependency. |
+| `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu and `POS_EXT` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `ViewCapModule` and its rules in `ViewCap/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -53,6 +54,9 @@ and add it to `conf/Modules.config`, after the network module:
 ```xml
 <module type="OpenSubSpace.Extensions.Plugin.ExtensionModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
 ```
+
+The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionsExtModule`,
+each under `OpenSubSpace.Extensions.Plugin`) go after it, from the same DLL.
 
 ## Packs
 
@@ -91,9 +95,35 @@ IExtensions ext = broker.GetInterface<IExtensions>();
 ext.AddDataHandler("example.voice-menu", (player, payload) => { /* ... */ });
 ext.SendData(player, "example.voice-menu", bytes);
 bool has = ext.HasPack(player, "example.voice-menu");
+Capabilities granted = ext.Granted(player);          // what its CAPS_ACK granted
+ext.SendControl(player, body, NetSendFlags.Reliable); // a control frame (pack_idx 0xFFFF)
 ```
 
 `DATA` frames are routed by the pack index the client was given for that pack.
+
+## Extended positions (POS_EXT)
+
+`PositionsExtModule` is the server side of the spec page `positions-ext` (0.1.0). The
+extension module grants `positions_ext` to a client that offers it, unless
+`global.conf` turns it off:
+
+```ini
+[ Extensions ]
+PositionsExt = 1   ; the default; 0 grants it to nobody
+```
+
+From then on that client is sent every relayed position as a `POS_EXT` record and never
+S2C `0x28`, `0x05`, `0x39` or `0x3A`. SubspaceServer still decides who is sent which update,
+with the same range, radar share, energy and extra-data rules as for every other client: the
+module is a position advisor that takes each update the server is about to send to a granted
+client, queues it as a record, and drops the original. Once a tick (10 ms) each client's
+records go out in as few frames as fit the datagram frame limit, unreliably. A record carries
+what the original packet would have: the energy or extra-data tail that client may see, the
+weapon word, the bounty and the latency, with coordinates at full precision (pixels × 256).
+
+Clients that never send `CAPS`, and those not granted `positions_ext`, are relayed exactly
+as before. Load it after the extension module. Other position advisors loaded after it don't
+see the updates it takes for `POS_EXT` clients, so load `ViewCapModule` (see View cap) before it.
 
 ## Voice Menu
 
@@ -189,7 +219,10 @@ provides its own:
 
 `ViewCapModule` matches oss-server's arena view cap. `Misc:MaxViewWidth` and
 `Misc:MaxViewHeight` (game pixels, 0 = no cap, the default) bound how much of the map a
-client is relayed, however large its window. It needs no other plugin module:
+client is relayed, however large its window. It needs no other plugin module, but load it
+**before** `PositionsExtModule`: both are position advisors, which run in load order, and
+`POS_EXT` takes its clients' updates in its own advisor, so a cap loaded after it would not
+apply to them.
 
 ```xml
 <module type="OpenSubSpace.Extensions.Plugin.ViewCap.ViewCapModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />

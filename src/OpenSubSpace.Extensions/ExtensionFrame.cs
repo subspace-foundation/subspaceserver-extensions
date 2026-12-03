@@ -11,6 +11,9 @@ public enum ExtMsg : byte
     Data = 0x10,
     TileLayer = 0x11,
     ShipVisual = 0x12,
+
+    /// <summary>Extended positions (spec page <c>positions-ext</c>); the body is <see cref="PosExt"/>.</summary>
+    PosExt = 0x13,
 }
 
 /// <summary>How a frame travels: as one game datagram, or inside a sized transfer.</summary>
@@ -131,6 +134,15 @@ public sealed record TileLayerBody(byte[] Body) : ExtBody
 public sealed record ShipVisualBody(ushort Pid, ushort RadiusPx, byte ShipKind, ushort? SpriteId) : ExtBody
 {
     public override ExtMsg Msg => ExtMsg.ShipVisual;
+}
+
+/// <summary>
+/// A <c>POS_EXT</c> frame. The frame level keeps the body opaque, as for
+/// <see cref="TileLayerBody"/>; <see cref="PosExt.Decode"/> reads it.
+/// </summary>
+public sealed record PosExtBody(byte[] Body) : ExtBody
+{
+    public override ExtMsg Msg => ExtMsg.PosExt;
 }
 
 /// <summary>A decoded extension frame.</summary>

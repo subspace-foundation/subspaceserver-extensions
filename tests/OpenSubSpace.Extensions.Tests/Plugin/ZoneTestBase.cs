@@ -40,13 +40,19 @@ public abstract class ZoneTestBase : IAsyncLifetime
         Assert.True(await _manager.LoadModuleAsync<PlayerData>());
         _manager.RegisterInterface<INetwork>(_network);
         _manager.RegisterInterface<IArenaManager>(_arenas);
-        _manager.RegisterInterface<IConfigManager>(new FakeConfig(new()
+        var settings = new Dictionary<string, string>
         {
             ["Packs:Optional"] = $"{PackId} 1.0.0",
             ["Packs:Directory"] = _packDir,
-        }));
+        };
+        foreach ((string key, string value) in Settings)
+            settings[key] = value;
+        _manager.RegisterInterface<IConfigManager>(new FakeConfig(settings));
         _players = _manager.GetInterface<IPlayerData>()!;
     }
+
+    /// <summary>More <c>global.conf</c> settings, as <c>Section:Key</c>, for a test class that needs them.</summary>
+    protected virtual IEnumerable<KeyValuePair<string, string>> Settings => [];
 
     public async Task DisposeAsync()
     {

@@ -29,6 +29,8 @@ namespace OpenSubSpace.Extensions.Plugin.ViewCap;
 /// </list>
 /// The cap is read when the arena is created and when its config changes; players already in
 /// the arena are sent their settings again when the slots change.
+/// Load it before <c>PositionsExtModule</c>: advisors run in load order, and that module takes
+/// the updates for its clients in its own advisor, so a cap loaded after it would miss them.
 /// <code>
 /// [ Misc ]
 /// MaxViewWidth = 1024

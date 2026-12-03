@@ -30,6 +30,7 @@ work="${1:-$root/artifacts/zone-smoke}"
 module_type="OpenSubSpace.Extensions.Plugin.ExtensionModule"
 voice_type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule"
 lua_type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule"
+posext_type="OpenSubSpace.Extensions.Plugin.Positions.PositionsExtModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
 port="${SMOKE_PORT:-47000}"
@@ -64,11 +65,13 @@ dll="$module_dir/OpenSubSpace.Extensions.Plugin.dll"
 entry="	<module type=\"$module_type\" path=\"$dll\" />"
 voice_entry="	<module type=\"$voice_type\" path=\"$dll\" />"
 lua_entry="	<module type=\"$lua_type\" path=\"$dll\" />"
-awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua } { print }' "$config" > "$config.new"
+posext_entry="	<module type=\"$posext_type\" path=\"$dll\" />"
+awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v posext="$posext_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print posext } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
 grep -q "$voice_type" "$config"
 grep -q "$lua_type" "$config"
+grep -q "$posext_type" "$config"
 
 # Listen on loopback, on a port away from the default 5000 (often taken on developer machines).
 perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $port\nBindAddress = 127.0.0.1/" "$zone/conf/global.conf"
@@ -118,7 +121,7 @@ pid=$!
 stop_zone() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
 trap stop_zone EXIT
 
-loaded="Loaded module \[$lua_type\]"
+loaded="Loaded module \[$posext_type\]"
 for _ in $(seq "$timeout_s"); do
   grep -q "$loaded" "$log" && grep -q "Opened listening socket\|Listening on\|LISTEN" "$log" && break
   grep -q "$loaded" "$log" && sleep 2 && break
@@ -134,7 +137,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule\|VoiceModule\|LuaModule" "$log"
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -237,7 +240,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule\|VoiceModule\|LuaModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule" "$log" || true
 
 # A new version of the pack: the zone restarts offering 1.0.1, and a client whose cache
 # holds 1.0.0 downloads it again.
