@@ -20,7 +20,9 @@
 #      from the cache;
 #   9. position_rate: an extension client is granted it (5 ticks, the default
 #      Extensions:PositionDelay), a classic client is not, and both are sent the
-#      same settings packet (the arena's SendPositionDelay is unchanged);
+#      same settings packet (the arena's SendPositionDelay is unchanged); with
+#      Extensions:PositionRateRecipients = 1, of two granted watchers up close to a
+#      granted sender only the nearer gets its every update, the other about half;
 #  10. the zone is still running and logged no exception;
 #  11. after a restart offering version 1.0.1, the pack is downloaded again.
 #
@@ -85,6 +87,9 @@ grep -q "$anticheat_type" "$config"
 # Anti-cheat on, log-only, in every arena: the honest clients below must never be specced or
 # kicked, and its handlers must log no exception (step 9).
 printf '\n[ AntiCheat ]\nEnabled = 1\n' >> "$zone/arenas/(default)/arena.conf"
+
+# Cap the fast recipients of a position_rate sender at 1, so step 9 can see the cap.
+printf '\n[ Extensions ]\nPositionRateRecipients = 1\n' >> "$zone/conf/global.conf"
 
 # Listen on loopback, on a port away from the default 5000 (often taken on developer machines).
 perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $port\nBindAddress = 127.0.0.1/" "$zone/conf/global.conf"
@@ -183,6 +188,33 @@ if ! grep -a -q "position_rate 5 granted" "$log"; then
   echo "FAILED: the zone logged no position_rate grant" >&2
   failed=1
 fi
+
+# The cap: a granted sender at (8192, 8192), granted watchers 100 and 500 pixels away, all on
+# screen. Only the nearer gets the sender's every update (20 a second); the farther gets those
+# due at the arena's SendPositionDelay (10 ticks: 10 a second).
+step "position_rate: the cap of 1 keeps only the nearer watcher at the full rate"
+rate_watch() { # name x
+  "$probe" rate-watch --name "$1" --at "$2,8192" --from RateSender --wait-players 2 --listen 12 \
+    --server "127.0.0.1:$port" --timeout 60 > "$work/$1.out" 2>&1
+}
+rate_watch RateNear 8292 & near_pid=$!
+rate_watch RateFar 8692 & far_pid=$!
+if ! "$probe" rate-send --name RateSender --at 8192,8192 --wait-players 2 --listen 10 \
+  --server "127.0.0.1:$port" --timeout 60; then
+  echo "FAILED: position_rate sender" >&2
+  failed=1
+fi
+wait "$near_pid" || { echo "FAILED: RateNear" >&2; failed=1; }
+wait "$far_pid" || { echo "FAILED: RateFar" >&2; failed=1; }
+cat "$work/RateNear.out" "$work/RateFar.out"
+near=$(sed -n 's/^probe: heard \([0-9]*\) update.*/\1/p' "$work/RateNear.out")
+far=$(sed -n 's/^probe: heard \([0-9]*\) update.*/\1/p' "$work/RateFar.out")
+echo "updates heard from the sender: nearer ${near:-?}, farther ${far:-?}"
+if [ -z "$near" ] || [ -z "$far" ] || [ "$far" -eq 0 ] || [ $((near * 2)) -lt $((far * 3)) ]; then
+  echo "FAILED: expected the nearer watcher to hear at least 1.5 times the farther's updates" >&2
+  failed=1
+fi
+
 run_probe "held entry: sent into the pack arena once the pack is sent" held --name HeldProbe --arena packs --pack-file "$pack_zip"
 
 # Voice Menu, in the public arena: two listeners (one with the pack, one classic)

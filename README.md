@@ -128,14 +128,15 @@ see the updates it takes for `POS_EXT` clients, so load `ViewCapModule` (see Vie
 
 ## Position rate
 
-`PositionRateModule` is the server side of the spec page `position-rate` (0.1.0), as in
+`PositionRateModule` is the server side of the spec page `position-rate` (0.2.0), as in
 oss-server. The extension module grants `position_rate` (cap `0x08`) to a client that offers
 it, with a delay of the longer of the client's offer and `Extensions:PositionDelay`, at most
 100 ticks:
 
 ```ini
 [ Extensions ]
-PositionDelay = 5   ; the default (20 positions a second); 0 grants it to nobody
+PositionDelay = 5             ; the default (20 positions a second); 0 grants it to nobody
+PositionRateRecipients = 32   ; the default; 0 for no cap
 ```
 
 The grant travels in `CAPS_ACK` only. The settings packet is unchanged, so Continuum and
@@ -145,6 +146,10 @@ position advisor, decides which of them each recipient gets:
 
 - A recipient that holds the grant itself and has the sender on screen (within its
   `Xres + Yres`), spectates it or rides it as a turret gets every update.
+- In a crowd, only the nearest `Extensions:PositionRateRecipients` granted recipients on
+  screen get the updates that aren't due (ties go to the lower player id); the rest get the
+  due ones, as below. Spectators of the sender and its turrets are never capped and take no
+  place. 0 turns the cap off. oss-server has the same setting and default.
 - Every other recipient SubspaceServer chose (classic clients, and granted ones that see the
   sender only on radar) gets the updates that are due on the spec's slot grid: about one per
   `Misc:SendPositionDelay` (0 counts as 10), as if the sender were classic.

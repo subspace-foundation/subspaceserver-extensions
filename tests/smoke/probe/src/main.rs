@@ -4,7 +4,7 @@
 //! ```text
 //! oss-ext-probe <mode> --server HOST:PORT --name NAME [--arena NAME] [--cache DIR] [--timeout SECS]
 //!               [--listen SECS] [--wait-players N] [--expect TEXT]
-//!               [--expect-position-rate N] [--settings-out FILE]
+//!               [--expect-position-rate N] [--settings-out FILE] [--at X,Y] [--from NAME]
 //! ```
 //!
 //! Modes, each exiting 0 when its check holds and 1 otherwise:
@@ -35,6 +35,12 @@
 //!   extension data at all, and to still be connected.
 //! - `greet`: as `classic`, and expect a chat message containing `--expect`
 //!   (a server module's greeting).
+//! - `rate-send`: as `caps`, take a warbird and sit at `--at`, sending a
+//!   position each time one is due (the `position_rate` grant's rate); once
+//!   `--wait-players` others are in, keep on for `--listen` seconds.
+//! - `rate-watch`: as `rate-send`, and count the position updates heard from
+//!   the player named `--from` while it stays `--listen` seconds; print
+//!   `probe: heard N update(s) from NAME` and expect at least one.
 //!
 //! In every mode, `--settings-out` writes the SHA-256 of the settings packet the
 //! zone sent to FILE once playing, and `--expect-position-rate N` fails the run
@@ -64,6 +70,8 @@ struct Options {
     expect: Option<String>,
     expect_position_rate: Option<u8>,
     settings_out: Option<std::path::PathBuf>,
+    at: (i16, i16),
+    from: Option<String>,
 }
 
 const VOICE_PACK: &str = "example.voice-menu";
@@ -81,7 +89,7 @@ fn parse() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send, voice-classic or greet")?;
+        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send, voice-classic, greet, rate-send or rate-watch")?;
     let mut o = Options {
         mode,
         server: String::new(),
@@ -95,6 +103,8 @@ fn parse() -> Result<Options, String> {
         expect: None,
         expect_position_rate: None,
         settings_out: None,
+        at: (8192, 8192),
+        from: None,
     };
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -121,6 +131,14 @@ fn parse() -> Result<Options, String> {
                 )
             }
             "--settings-out" => o.settings_out = Some(value()?.into()),
+            "--at" => {
+                let v = value()?;
+                let parsed = v
+                    .split_once(',')
+                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
+                o.at = parsed.ok_or(format!("--at: expected X,Y, got {v}"))?;
+            }
+            "--from" => o.from = Some(value()?),
             "--wait-players" => {
                 o.wait_players = value()?
                     .parse()
@@ -134,6 +152,9 @@ fn parse() -> Result<Options, String> {
     }
     if o.mode == "held" && (o.pack_file.is_none() || o.arena.is_none()) {
         return Err("held needs --pack-file and --arena".into());
+    }
+    if o.mode == "rate-watch" && o.from.is_none() {
+        return Err("rate-watch needs --from".into());
     }
     Ok(o)
 }
@@ -175,7 +196,10 @@ fn main() {
 }
 
 fn run(o: &Options) -> bool {
-    let caps = matches!(o.mode.as_str(), "caps" | "voice-listen" | "voice-send");
+    let caps = matches!(
+        o.mode.as_str(),
+        "caps" | "voice-listen" | "voice-send" | "rate-send" | "rate-watch"
+    );
     let unencrypted = matches!(o.mode.as_str(), "malformed" | "held" | "voice-send");
     let temp_cache = o.cache.is_none();
     let cache_dir = o.cache.clone().unwrap_or_else(|| {
@@ -279,6 +303,8 @@ fn run(o: &Options) -> bool {
     let mut clip4_sent = false;
     let mut others_since: Option<Instant> = None;
     let mut expected_seen = false;
+    let mut in_ship = false;
+    let mut heard = 0usize;
 
     while start.elapsed() < o.timeout && session.state() != State::Closed {
         session.set_local_endpoint(server_ip, bound_port);
@@ -422,6 +448,15 @@ fn run(o: &Options) -> bool {
                             println!("probe: DATA on pack_idx {pack_idx}: {payload:02x?}");
                             other_data += 1;
                         }
+                    }
+                }
+                SessionEvent::PlayerMoved(pid) => {
+                    if o.from.as_deref().is_some_and(|from| {
+                        session
+                            .player(pid)
+                            .is_some_and(|p| p.name.eq_ignore_ascii_case(from))
+                    }) {
+                        heard += 1;
                     }
                 }
                 SessionEvent::Closed(reason) => {
@@ -580,6 +615,45 @@ fn run(o: &Options) -> bool {
                         if !ok {
                             break;
                         }
+                    }
+                }
+            }
+            "rate-send" | "rate-watch" => {
+                let ready_here = playing_at.is_some() && listed.is_some_and(|n| ready == n);
+                if ready_here && !in_ship {
+                    session.set_ship(0);
+                    in_ship = true;
+                    println!("probe: warbird at {:?}", o.at);
+                }
+                if in_ship && session.position_due(now()) {
+                    let pos = oss_session::OwnPosition {
+                        x: o.at.0,
+                        y: o.at.1,
+                        energy: 1000,
+                        ..Default::default()
+                    };
+                    session.send_position(now(), &pos);
+                }
+                let others = session
+                    .players()
+                    .filter(|p| Some(p.pid) != session.pid())
+                    .count();
+                if in_ship && others >= o.wait_players && others_since.is_none() {
+                    println!(
+                        "probe: {others} other player(s); staying {}s",
+                        o.listen.as_secs()
+                    );
+                    others_since = Some(Instant::now());
+                }
+                if others_since.is_some_and(|t| t.elapsed() >= o.listen) {
+                    if let Some(from) = &o.from {
+                        println!("probe: heard {heard} update(s) from {from}");
+                        ok = heard > 0;
+                        if !ok {
+                            break;
+                        }
+                    } else {
+                        ok = true;
                     }
                 }
             }

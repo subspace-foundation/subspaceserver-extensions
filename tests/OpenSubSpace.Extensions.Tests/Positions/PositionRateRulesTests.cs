@@ -104,4 +104,59 @@ public class PositionRateRulesTests
         Assert.True(PositionRateRules.KeepNotDue(new RateRecipient(false, Far, 1024, 768, CatchUp: true)));
         Assert.True(PositionRateRules.KeepNotDue(new RateRecipient(false, Far, 1024, 768, SeeAll: true)));
     }
+
+    // ---- the cap on fast recipients ----
+
+    [Theory]
+    [InlineData(32, 32)]
+    [InlineData(0, 0)]
+    [InlineData(-1, 0)]
+    [InlineData(70000, 65535)]
+    public void The_cap_setting_is_clamped(int setting, int cap) =>
+        Assert.Equal(cap, PositionRateRules.Recipients(setting));
+
+    [Fact]
+    public void The_cap_counts_only_granted_recipients_up_close_that_nothing_else_exempts()
+    {
+        Assert.True(PositionRateRules.Capped(new RateRecipient(true, 100, 1024, 768)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(false, 100, 1024, 768)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(true, Far, 1024, 768)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(true, 100, 1024, 768, Spectating: true)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(true, 100, 1024, 768, Turret: true)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(true, 100, 1024, 768, SeeAll: true)));
+        Assert.False(PositionRateRules.Capped(new RateRecipient(true, 100, 1024, 768, CatchUp: true)));
+    }
+
+    [Fact]
+    public void The_cutoff_keeps_the_nearest_with_ties_to_the_lower_id()
+    {
+        List<(int, int)> near = [(300, 1), (100, 9), (200, 4), (100, 3), (500, 2)];
+
+        (int, int)? cutoff = PositionRateRules.Cutoff(near, 3);
+
+        Assert.Equal((200, 4), cutoff);
+        Assert.False(PositionRateRules.OverCap(100, 3, cutoff));
+        Assert.False(PositionRateRules.OverCap(100, 9, cutoff));
+        Assert.False(PositionRateRules.OverCap(200, 4, cutoff));
+        Assert.True(PositionRateRules.OverCap(200, 5, cutoff));
+        Assert.True(PositionRateRules.OverCap(300, 1, cutoff));
+        Assert.True(PositionRateRules.OverCap(500, 2, cutoff));
+    }
+
+    [Fact]
+    public void There_is_no_cutoff_with_room_under_the_cap_or_no_cap()
+    {
+        Assert.Null(PositionRateRules.Cutoff([(1, 1), (2, 2)], 2));
+        Assert.Null(PositionRateRules.Cutoff([(1, 1), (2, 2), (3, 3)], 0));
+        Assert.False(PositionRateRules.OverCap(Far, 99, null));
+    }
+
+    [Fact]
+    public void A_recipient_over_the_cap_gets_only_due_updates_unless_something_else_keeps_it()
+    {
+        Assert.False(PositionRateRules.KeepNotDue(new RateRecipient(true, 100, 1024, 768, OverCap: true)));
+        Assert.True(PositionRateRules.KeepNotDue(new RateRecipient(true, 100, 1024, 768, Spectating: true, OverCap: true)));
+        Assert.True(PositionRateRules.KeepNotDue(new RateRecipient(true, 100, 1024, 768, Turret: true, OverCap: true)));
+        Assert.True(PositionRateRules.KeepNotDue(new RateRecipient(true, 100, 1024, 768, SeeAll: true, OverCap: true)));
+    }
 }
