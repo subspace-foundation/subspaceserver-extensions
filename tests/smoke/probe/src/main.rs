@@ -63,7 +63,9 @@ fn data_frame(pack_idx: u16, payload: &[u8]) -> Vec<u8> {
 
 fn parse() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let mode = args.next().ok_or("mode needed: caps, classic, refused or malformed")?;
+    let mode = args
+        .next()
+        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send or voice-classic")?;
     let mut o = Options {
         mode,
         server: String::new(),
@@ -82,13 +84,17 @@ fn parse() -> Result<Options, String> {
             "--arena" => o.arena = Some(value()?),
             "--cache" => o.cache = Some(value()?.into()),
             "--timeout" => {
-                o.timeout = Duration::from_secs(value()?.parse().map_err(|e| format!("--timeout: {e}"))?)
+                o.timeout =
+                    Duration::from_secs(value()?.parse().map_err(|e| format!("--timeout: {e}"))?)
             }
             "--listen" => {
-                o.listen = Duration::from_secs(value()?.parse().map_err(|e| format!("--listen: {e}"))?)
+                o.listen =
+                    Duration::from_secs(value()?.parse().map_err(|e| format!("--listen: {e}"))?)
             }
             "--wait-players" => {
-                o.wait_players = value()?.parse().map_err(|e| format!("--wait-players: {e}"))?
+                o.wait_players = value()?
+                    .parse()
+                    .map_err(|e| format!("--wait-players: {e}"))?
             }
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -107,7 +113,9 @@ fn malformed_frames() -> Vec<Vec<u8>> {
         vec![0x40, 0x01, 0x7f, 0x00, 0xff, 0xff, 0x00, 0x00],    // unknown msg
         vec![0x40, 0x01, 0x10, 0x00, 0xff, 0xff, 0x01, 0x00, 1], // DATA on the control index
         vec![0x40, 0x01, 0x03, 0x00, 0xff, 0xff, 0x20, 0x00],    // PACK_WANT, body missing
-        vec![0x40, 0x01, 0x01, 0x00, 0xff, 0xff, 0x05, 0x00, 1, 1, 200, 1, 1], // CAPS, count past the end
+        vec![
+            0x40, 0x01, 0x01, 0x00, 0xff, 0xff, 0x05, 0x00, 1, 1, 200, 1, 1,
+        ], // CAPS, count past the end
         vec![0x40, 0x01, 0x01, 0x01, 0xff, 0xff, 0x00, 0x00],    // long flag in a datagram
         vec![0x40, 0x01, 0x10, 0x00, 0x07, 0x00, 0x00, 0x00],    // DATA on an unassigned index
         vec![0x40, 0x01, 0x02, 0x00, 0xff, 0xff, 0x03, 0x00, 1, 0, 0], // CAPS_ACK sent the wrong way
@@ -134,13 +142,15 @@ fn main() {
 }
 
 fn run(o: &Options) -> bool {
-    let caps = matches!(o.mode.as_str(), "caps" | "held" | "voice-listen" | "voice-send");
+    let caps = matches!(
+        o.mode.as_str(),
+        "caps" | "held" | "voice-listen" | "voice-send"
+    );
     let unencrypted = matches!(o.mode.as_str(), "malformed" | "held" | "voice-send");
     let temp_cache = o.cache.is_none();
-    let cache_dir = o
-        .cache
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("oss-ext-probe-{}-{}", o.name, std::process::id())));
+    let cache_dir = o.cache.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("oss-ext-probe-{}-{}", o.name, std::process::id()))
+    });
     if temp_cache {
         let _ = std::fs::remove_dir_all(&cache_dir);
     }
@@ -242,7 +252,10 @@ fn run(o: &Options) -> bool {
         while let Some(ev) = session.poll_event() {
             match ev {
                 SessionEvent::Connected => {
-                    println!("probe: connected ({})", session.cipher_name().unwrap_or("?"))
+                    println!(
+                        "probe: connected ({})",
+                        session.cipher_name().unwrap_or("?")
+                    )
                 }
                 SessionEvent::LoggedIn => println!("probe: logged in"),
                 SessionEvent::LoginFailed { message, .. } => {
@@ -276,11 +289,23 @@ fn run(o: &Options) -> bool {
                         return false;
                     }
                     listed = Some(packs.len());
-                    voice_idx = packs.iter().find(|p| p.pack.id == VOICE_PACK).map(|p| p.pack_idx);
-                    required = packs.iter().filter(|p| p.required || o.mode == "held").map(|p| p.pack.sha256).collect();
+                    voice_idx = packs
+                        .iter()
+                        .find(|p| p.pack.id == VOICE_PACK)
+                        .map(|p| p.pack_idx);
+                    required = packs
+                        .iter()
+                        .filter(|p| p.required || o.mode == "held")
+                        .map(|p| p.pack.sha256)
+                        .collect();
                 }
-                SessionEvent::PackReady { listing, cached, .. } => {
-                    println!("probe: pack ready: {} (from cache: {cached})", listing.pack.id);
+                SessionEvent::PackReady {
+                    listing, cached, ..
+                } => {
+                    println!(
+                        "probe: pack ready: {} (from cache: {cached})",
+                        listing.pack.id
+                    );
                     ready += 1;
                 }
                 SessionEvent::PackFailed { listing, reason } => {
@@ -365,7 +390,10 @@ fn run(o: &Options) -> bool {
                         f.extend_from_slice(sha);
                         let _ = socket.send(&f);
                     }
-                    println!("probe: entry held; sent PACK_WANT for {} pack(s)", required.len());
+                    println!(
+                        "probe: entry held; sent PACK_WANT for {} pack(s)",
+                        required.len()
+                    );
                     want_sent = true;
                 }
                 if want_sent && playing_at.is_some() {
@@ -399,22 +427,31 @@ fn run(o: &Options) -> bool {
                     let clips: Vec<u8> = plays.iter().map(|p| p.0).collect();
                     let connected = session.state() != State::Closed;
                     ok = clips == want && nacks.is_empty() && other_data == 0 && connected;
-                    println!("probe: heard plays {clips:?}, nacks {nacks:?}, other DATA {other_data}, connected {connected}");
+                    println!(
+                        "probe: heard plays {clips:?}, nacks {nacks:?}, other DATA {other_data}, connected {connected}"
+                    );
                     if !ok {
                         break;
                     }
                 }
             }
             "voice-send" => {
-                let others = session.players().filter(|p| Some(p.pid) != session.pid()).count();
-                let ready_here = playing_at.is_some() && listed.is_some_and(|n| ready == n) && others >= o.wait_players;
+                let others = session
+                    .players()
+                    .filter(|p| Some(p.pid) != session.pid())
+                    .count();
+                let ready_here = playing_at.is_some()
+                    && listed.is_some_and(|n| ready == n)
+                    && others >= o.wait_players;
                 if !ready_here {
                     others_since = None;
                 } else if others_since.is_none() {
                     others_since = Some(Instant::now());
                 }
                 // Give the others a moment to finish downloading the pack.
-                if voice_sent_at.is_none() && others_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+                if voice_sent_at.is_none()
+                    && others_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2))
+                {
                     let Some(idx) = voice_idx else {
                         println!("probe: {VOICE_PACK} not offered");
                         return false;
@@ -423,7 +460,9 @@ fn run(o: &Options) -> bool {
                     for clip in [1u8, 2, 3] {
                         let _ = socket.send(&data_frame(idx, &[0x01, clip]));
                     }
-                    println!("probe: {others} other player(s); sent PLAY_REQ 1, then 2 and 3 at once");
+                    println!(
+                        "probe: {others} other player(s); sent PLAY_REQ 1, then 2 and 3 at once"
+                    );
                     voice_sent_at = Some(Instant::now());
                 }
                 if let (Some(at), Some(idx)) = (voice_sent_at, voice_idx) {
@@ -439,7 +478,9 @@ fn run(o: &Options) -> bool {
                             && Some(plays[0].1) == me
                             && nacks == [1]
                             && other_data == 0;
-                        println!("probe: plays {plays:?} (own pid {me:?}), nacks {nacks:?}, other DATA {other_data}");
+                        println!(
+                            "probe: plays {plays:?} (own pid {me:?}), nacks {nacks:?}, other DATA {other_data}"
+                        );
                         if !ok {
                             break;
                         }
