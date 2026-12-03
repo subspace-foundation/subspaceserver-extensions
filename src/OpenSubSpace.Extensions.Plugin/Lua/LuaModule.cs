@@ -144,8 +144,8 @@ public sealed class LuaModule(
                     AddPackUser(pack);
                 if (host.Start())
                     _log.LogA(LogLevel.Info, Name, arena, $"{name}: started{(pack is null ? "" : $" (pack {pack})")}");
-                foreach (Player p in al.Players.ToList())
-                    host.PlayerEnter(ModulePlayerOf(p));
+                foreach (ModulePlayer p in al.PlayerSnapshot())
+                    host.PlayerEnter(p);
             }
 
             if (al.Hosts.Count > 0 && al.AdvisorToken is null)
@@ -172,7 +172,8 @@ public sealed class LuaModule(
             if (al.AdvisorToken is not null)
                 arena.UnregisterAdvisor(ref al.AdvisorToken);
             _timer.ClearTimer<ArenaLua>(Timer_Tick, arena);
-            al.Players.Clear();
+            lock (al.PlayersLock)
+                al.Players.Clear();
         }
     }
 
@@ -219,17 +220,18 @@ public sealed class LuaModule(
         if (arena is null || !arena.TryGetExtraData(_adKey, out ArenaLua? al))
             return;
 
-        LuaModuleHost[] hosts;
-        lock (al)
+        if (action is not (PlayerAction.EnterArena or PlayerAction.LeaveArena))
+            return;
+        lock (al.PlayersLock)
         {
             if (action == PlayerAction.EnterArena)
                 al.Players.Add(player);
-            else if (action == PlayerAction.LeaveArena)
-                al.Players.Remove(player);
             else
-                return;
-            hosts = [.. al.Hosts];
+                al.Players.Remove(player);
         }
+        LuaModuleHost[] hosts;
+        lock (al)
+            hosts = [.. al.Hosts];
 
         ModulePlayer mp = ModulePlayerOf(player);
         foreach (LuaModuleHost host in hosts)
@@ -293,10 +295,22 @@ public sealed class LuaModule(
 
     // ---- types ----
 
+    /// <remarks>
+    /// Lock order: <c>ArenaLua</c> (the host list), then a host's own lock, then
+    /// <see cref="PlayersLock"/>. Scripts reach only <see cref="PlayersLock"/> (through
+    /// <c>server.players()</c>), which is a leaf: nothing is called while it is held.
+    /// </remarks>
     private sealed class ArenaLua
     {
         public readonly List<LuaModuleHost> Hosts = [];
+        public readonly object PlayersLock = new();
         public readonly HashSet<Player> Players = [];
+
+        public ModulePlayer[] PlayerSnapshot()
+        {
+            lock (PlayersLock)
+                return [.. Players.Select(ModulePlayerOf)];
+        }
         public AdvisorRegistrationToken<IFreqManagerEnforcerAdvisor>? AdvisorToken;
     }
 
@@ -305,8 +319,7 @@ public sealed class LuaModule(
     {
         public IReadOnlyList<ModulePlayer> Players()
         {
-            lock (al)
-                return [.. al.Players.Select(ModulePlayerOf)];
+            return al.PlayerSnapshot();
         }
 
         public bool Send(int pid, string packId, byte[] payload)

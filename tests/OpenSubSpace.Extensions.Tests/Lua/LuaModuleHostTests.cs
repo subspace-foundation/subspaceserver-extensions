@@ -180,6 +180,38 @@ public sealed class LuaModuleHostTests : IDisposable
         Assert.Equal(["tick"], _zone.ArenaMessages);
     }
 
+    [Fact]
+    public async Task ConcurrentCallsFromManyThreadsAreSerialised()
+    {
+        _zone.Players.AddRange([Alice, Bob]);
+        WriteMain("""
+            local busy = false
+            local function enter()
+              assert(not busy, 'two calls at once') busy = true
+              local n = #server.players()
+              busy = false
+              return n
+            end
+            on('player.enter', function() enter() end)
+            on('ext.data', function() enter() end)
+            on('ship_change.request', function() enter() return true end)
+            timer.every(10, function() enter() end)
+            """);
+        LuaModuleHost host = NewHost();
+        Assert.True(host.Start());
+
+        Task Run(Action a) => Task.Run(() => { for (int i = 0; i < 200; i++) a(); });
+        Task all = Task.WhenAll(
+            Run(() => host.PlayerEnter(Alice)),
+            Run(() => host.Data(Bob, [1])),
+            Run(() => Assert.True(host.AskShip(Alice, 3))),
+            Run(host.Tick),
+            Run(() => host.Reload()));
+        Assert.Same(all, await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(30))));
+        await all;
+        Assert.DoesNotContain(_zone.Logs, l => l.Warning);
+    }
+
     [Theory]
     [InlineData("greeting:example.greeting other", "greeting=example.greeting;other=")]
     [InlineData("a, b:p.q ,a:dup", "a=;b=p.q")]
