@@ -8,14 +8,15 @@ the same bytes the Rust client and server use.
 The extension module answers `CAPS`, serves the zone's packs, holds arena entry until a
 client has the packs an arena requires, and routes `DATA` frames to other modules. Classic
 clients (Continuum, or any client that never sends `CAPS`) play as before in arenas that
-require no packs. The Lua runtime builds on it.
+require no packs. The voice module serves the Voice Menu pack on top of it. The Lua
+runtime builds on both.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/OpenSubSpace.Extensions/` | The extension frame codec. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`. |
+| `src/OpenSubSpace.Extensions/` | The extension frame and Voice Menu codecs. No SubspaceServer dependency. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/probe/` | `oss-ext-probe`, the smoke test's client, built on oss-client's session layer at the commit in `tests/smoke/pins.env`. |
@@ -92,6 +93,35 @@ bool has = ext.HasPack(player, "example.voice-menu");
 
 `DATA` frames are routed by the pack index the client was given for that pack.
 
+## Voice Menu
+
+`VoiceModule` is the server side of the `example.voice-menu` pack (spec page
+`voice-menu`). Load it after the extension module:
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
+
+and offer the pack in the zone's `[Packs]`. A player holding the pack sends `PLAY_REQ`
+for a clip. If the request is valid, every player in the arena who holds the pack is
+sent `PLAY` (clip and pid), the requester included. An arena can set:
+
+```ini
+[ VoiceMenu ]
+; clip ids served are 1 to Clips (at most 255)
+Clips = 3
+; ticks (1/100 s) between counted requests from one player; 0 turns the limit off
+Interval = 200
+```
+
+- A clip id outside 1 to `Clips` is answered with `NACK` 1 to the requester alone, and
+  still counts against the rate.
+- Requests inside the interval are dropped without an answer.
+- Requests from a player not yet playing in an arena, payloads that don't decode, and
+  `PLAY` or `NACK` sent by a client are dropped.
+
+The behaviour matches oss-server's `voice` module.
+
 ## Packet type 0x40 in SubspaceServer
 
 SubspaceServer keeps game packet handlers in a table for types `0x00`–`0x3F`.
@@ -113,7 +143,10 @@ until SubspaceServer handles these types itself.
 4. malformed extension frames are dropped and the zone keeps answering;
 5. a client with the pack cached completes `CAPS` and loads it from its cache;
 6. an entry held for a pack resumes once the pack is sent;
-7. the zone is still running and logged no exception.
+7. Voice Menu: two clients with the pack both get `PLAY` for clip 1; the sender's spam
+   is dropped and clip 4 is answered with `NACK` to the sender alone; a classic client
+   in the same arena gets nothing and stays connected;
+8. the zone is still running and logged no exception.
 
 ## Licence
 

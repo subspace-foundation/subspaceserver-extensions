@@ -10,7 +10,10 @@
 #   4. malformed extension frames are dropped and the zone keeps answering;
 #   5. a client with the pack cached loads it without asking;
 #   6. an entry held for a pack resumes, into the pack arena, once the pack is sent;
-#   7. the zone is still running and logged no exception.
+#   7. Voice Menu: two clients with the pack both get PLAY for clip 1; the sender's
+#      spam is dropped and clip 4 is answered with NACK to the sender alone; a
+#      classic client in the same arena gets nothing and stays connected;
+#   8. the zone is still running and logged no exception.
 #
 # Usage: tests/smoke/zone-smoke.sh [work-dir]
 # Needs the .NET 10 SDK, a Rust toolchain (1.88+) and git.
@@ -19,6 +22,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="${1:-$root/artifacts/zone-smoke}"
 module_type="OpenSubSpace.Extensions.Plugin.ExtensionModule"
+voice_type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
 port="${SMOKE_PORT:-47000}"
@@ -47,12 +51,15 @@ dotnet build "$root/src/OpenSubSpace.Extensions.Plugin/OpenSubSpace.Extensions.P
 zone="$work/zone"
 
 # Drop SubspaceServer's own optional plug-ins (not built here), and add ours as the
-# last module, after the network module it depends on.
+# last modules, after the network module they depend on; voice needs the extension module.
 config="$zone/conf/Modules.config"
-entry="	<module type=\"$module_type\" path=\"$module_dir/OpenSubSpace.Extensions.Plugin.dll\" />"
-awk -v entry="$entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry } { print }' "$config" > "$config.new"
+dll="$module_dir/OpenSubSpace.Extensions.Plugin.dll"
+entry="	<module type=\"$module_type\" path=\"$dll\" />"
+voice_entry="	<module type=\"$voice_type\" path=\"$dll\" />"
+awk -v entry="$entry" -v voice="$voice_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
+grep -q "$voice_type" "$config"
 
 # Listen on loopback, on a port away from the default 5000 (often taken on developer machines).
 perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $port\nBindAddress = 127.0.0.1/" "$zone/conf/global.conf"
@@ -92,7 +99,7 @@ dotnet "$work/server/SubspaceServer.dll" "$zone" > "$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 
-loaded="Loaded module \[$module_type\]"
+loaded="Loaded module \[$voice_type\]"
 for _ in $(seq "$timeout_s"); do
   grep -q "$loaded" "$log" && grep -q "Opened listening socket\|Listening on\|LISTEN" "$log" && break
   grep -q "$loaded" "$log" && sleep 2 && break
@@ -108,7 +115,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule" "$log"
+grep -a "ExtensionModule\|VoiceModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -128,6 +135,28 @@ run_probe "malformed extension frames" malformed --name JunkProbe
 run_probe "extension client again: pack from its cache, public arena" caps --name ExtProbe2 --cache "$work/probe-cache"
 run_probe "held entry: sent into the pack arena once the pack is sent" held --name HeldProbe --arena packs --cache "$work/probe-cache"
 
+# Voice Menu, in the public arena: two listeners (one with the pack, one classic)
+# stay while the sender plays clip 1, spams, then asks for clip 4. Each downloads the
+# pack afresh: oss-client does not yet list cached packs in CAPS, so a zone never
+# learns that a client holds a cached pack.
+step "voice menu: two pack holders get PLAY; spam and clip 4 ignored; classic client unaffected"
+voice_listen() { # name mode
+  "$probe" "$2" --name "$1" --server "127.0.0.1:$port" --listen 25 --timeout 60 > "$work/$1.out" 2>&1
+}
+voice_listen VoiceListen voice-listen & listen_pid=$!
+voice_listen VoiceClassic voice-classic & classic_pid=$!
+if ! "$probe" voice-send --name VoiceSend --server "127.0.0.1:$port" --wait-players 2 --timeout 60; then
+  echo "FAILED: voice sender" >&2
+  failed=1
+fi
+for who in listen:$listen_pid classic:$classic_pid; do
+  if ! wait "${who#*:}"; then
+    echo "FAILED: voice ${who%%:*}" >&2
+    failed=1
+  fi
+done
+cat "$work/VoiceListen.out" "$work/VoiceClassic.out"
+
 step "zone health"
 if ! kill -0 "$pid" 2>/dev/null; then
   echo "FAILED: the zone is not running" >&2
@@ -138,7 +167,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule" "$log" || true
 
 if [ "$failed" -ne 0 ]; then
   echo "--- server log tail" >&2
