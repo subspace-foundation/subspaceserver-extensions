@@ -7,7 +7,6 @@ at commit `5ce6b0f76ee9ecba149701791c3ba1ebeca2c671`, under that repository's MI
 
 | Path | Spec page |
 |---|---|
-| `conformance/vectors/extension-packet/` | `spec/extension-packet.md` 0.1.0 |
 | `conformance/vectors/pack-format/zone-declaration.json` | `spec/pack-format.md` 0.1.0, the `[Packs]` setting |
 | `conformance/vectors/voice-menu/messages.json` | `spec/voice-menu.md` 0.1.0 |
 | `conformance/vectors/lua-sandbox/` | `spec/lua-sandbox.md` 0.1.0 |
@@ -17,6 +16,13 @@ at commit `5ce6b0f76ee9ecba149701791c3ba1ebeca2c671`, under that repository's MI
 
 `conformance/vectors/positions-ext/` (`spec/positions-ext.md` 0.1.0) was copied unchanged
 at commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.
+
+These were copied unchanged at commit `616d369d` (see the table for the full id):
+
+| Path | Spec page |
+|---|---|
+| `conformance/vectors/extension-packet/` | `spec/extension-packet.md` 0.3.0 |
+| `conformance/vectors/position-rate/thin.json` | `spec/position-rate.md` 0.1.0 |
 
 `conformance/vectors/tile-layer/` (`spec/tile-layer.md` 0.1.1) was copied unchanged at
 commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.

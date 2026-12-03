@@ -62,6 +62,12 @@ public sealed record Capabilities
     public IReadOnlyList<byte>? Transport { get; init; }
     public bool LoginToken { get; init; }
 
+    /// <summary>
+    /// <c>position_rate</c>: in a <c>CAPS</c>, the shortest delay between position packets the
+    /// client offers to send, in ticks; in a <c>CAPS_ACK</c>, the delay it is to use. 1 to 100.
+    /// </summary>
+    public byte? PositionRate { get; init; }
+
     public static Capabilities None { get; } = new();
 }
 
@@ -75,6 +81,13 @@ public static class CapId
     public const byte MaxDatagram = 0x05;
     public const byte Transport = 0x06;
     public const byte LoginToken = 0x07;
+    public const byte PositionRate = 0x08;
+
+    /// <summary>The smallest <c>position_rate</c> delay, in ticks.</summary>
+    public const byte PositionRateMin = 1;
+
+    /// <summary>The largest <c>position_rate</c> delay, in ticks.</summary>
+    public const byte PositionRateMax = 100;
 }
 
 /// <summary>Known algorithm ids inside the <c>compress</c> and <c>transport</c> lists.</summary>
@@ -134,8 +147,16 @@ public sealed record TileLayerBody(byte[] Body) : ExtBody
     public override ExtMsg Msg => ExtMsg.TileLayer;
 }
 
-public sealed record ShipVisualBody(ushort Pid, ushort RadiusPx, byte ShipKind, ushort? SpriteId) : ExtBody
+/// <summary>
+/// <c>SHIP_VISUAL</c>. <see cref="SpriteId"/> (a ship sheet id, 1–65535) and
+/// <see cref="SheetPackIdx"/> (the receiver's <c>pack_idx</c> of the pack holding it) are both
+/// present or both absent.
+/// </summary>
+public sealed record ShipVisualBody(ushort Pid, ushort RadiusPx, byte ShipKind, ushort? SpriteId, ushort? SheetPackIdx = null) : ExtBody
 {
+    /// <summary>The largest collision radius, in pixels.</summary>
+    public const ushort MaxRadiusPx = 1024;
+
     public override ExtMsg Msg => ExtMsg.ShipVisual;
 }
 

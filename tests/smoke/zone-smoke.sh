@@ -18,8 +18,11 @@
 #      asks for clip 2, and both pack holders play sounds/clip2.wav; a classic
 #      oss-bot in the arena gets nothing and stays on; a reconnect takes the pack
 #      from the cache;
-#   9. the zone is still running and logged no exception;
-#  10. after a restart offering version 1.0.1, the pack is downloaded again.
+#   9. position_rate: an extension client is granted it (5 ticks, the default
+#      Extensions:PositionDelay), a classic client is not, and both are sent the
+#      same settings packet (the arena's SendPositionDelay is unchanged);
+#  10. the zone is still running and logged no exception;
+#  11. after a restart offering version 1.0.1, the pack is downloaded again.
 #
 # Usage: tests/smoke/zone-smoke.sh [work-dir]
 # Needs the .NET 10 SDK, a Rust toolchain (1.88+), git, zip and unzip.
@@ -31,6 +34,7 @@ module_type="OpenSubSpace.Extensions.Plugin.ExtensionModule"
 voice_type="OpenSubSpace.Extensions.Plugin.Voice.VoiceModule"
 lua_type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule"
 posext_type="OpenSubSpace.Extensions.Plugin.Positions.PositionsExtModule"
+rate_type="OpenSubSpace.Extensions.Plugin.Positions.PositionRateModule"
 anticheat_type="OpenSubSpace.Extensions.Plugin.AntiCheat.AntiCheatModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
@@ -67,13 +71,15 @@ entry="	<module type=\"$module_type\" path=\"$dll\" />"
 voice_entry="	<module type=\"$voice_type\" path=\"$dll\" />"
 lua_entry="	<module type=\"$lua_type\" path=\"$dll\" />"
 posext_entry="	<module type=\"$posext_type\" path=\"$dll\" />"
+rate_entry="	<module type=\"$rate_type\" path=\"$dll\" />"
 anticheat_entry="	<module type=\"$anticheat_type\" path=\"$dll\" />"
-awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v posext="$posext_entry" -v anticheat="$anticheat_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print posext; print anticheat } { print }' "$config" > "$config.new"
+awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v rate="$rate_entry" -v posext="$posext_entry" -v anticheat="$anticheat_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print rate; print posext; print anticheat } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
 grep -q "$voice_type" "$config"
 grep -q "$lua_type" "$config"
 grep -q "$posext_type" "$config"
+grep -q "$rate_type" "$config"
 grep -q "$anticheat_type" "$config"
 
 # Anti-cheat on, log-only, in every arena: the honest clients below must never be specced or
@@ -144,7 +150,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|AntiCheatModule" "$log"
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -156,12 +162,27 @@ run_probe() { # label args...
   fi
 }
 
-rm -rf "$work/probe-cache"
+rm -rf "$work/probe-cache" "$work"/settings-*.sha
 run_probe "extension client: CAPS, pack download, entry to a pack arena" caps --name ExtProbe --arena packs --cache "$work/probe-cache"
-run_probe "classic client: public arena" classic --name ClassicProbe
+run_probe "classic client: public arena" classic --name ClassicProbe \
+  --expect-position-rate 0 --settings-out "$work/settings-classic.sha"
 run_probe "classic client: refused from the pack arena" refused --name RefusedProbe --arena packs
 run_probe "malformed extension frames" malformed --name JunkProbe
-run_probe "extension client again: pack from its cache, public arena" caps --name ExtProbe2 --cache "$work/probe-cache"
+run_probe "extension client again: pack from its cache, public arena" caps --name ExtProbe2 --cache "$work/probe-cache" \
+  --expect-position-rate 5 --settings-out "$work/settings-ext.sha"
+
+# position_rate travels in CAPS_ACK only: the settings packet is the same for both clients.
+step "position_rate: granted in CAPS_ACK, settings packet unchanged"
+if [ ! -s "$work/settings-ext.sha" ] || ! cmp -s "$work/settings-ext.sha" "$work/settings-classic.sha"; then
+  echo "FAILED: the extension and classic clients were sent different settings packets" >&2
+  failed=1
+else
+  echo "same settings packet: $(cat "$work/settings-ext.sha")"
+fi
+if ! grep -a -q "position_rate 5 granted" "$log"; then
+  echo "FAILED: the zone logged no position_rate grant" >&2
+  failed=1
+fi
 run_probe "held entry: sent into the pack arena once the pack is sent" held --name HeldProbe --arena packs --pack-file "$pack_zip"
 
 # Voice Menu, in the public arena: two listeners (one with the pack, one classic)
@@ -247,7 +268,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|AntiCheatModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule" "$log" || true
 
 # A new version of the pack: the zone restarts offering 1.0.1, and a client whose cache
 # holds 1.0.0 downloads it again.

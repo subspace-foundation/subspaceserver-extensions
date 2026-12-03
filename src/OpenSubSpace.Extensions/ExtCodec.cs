@@ -135,7 +135,8 @@ public static class ExtCodec
             || (g.LoginToken && !o.LoginToken)
             || !ListGranted(o.Compress, g.Compress)
             || !ListGranted(o.Transport, g.Transport)
-            || (g.MaxDatagram is ushort granted && (o.MaxDatagram is not ushort offered || granted > offered)))
+            || (g.MaxDatagram is ushort granted && (o.MaxDatagram is not ushort offered || granted > offered))
+            || (g.PositionRate is byte grantedDelay && (o.PositionRate is not byte offeredDelay || grantedDelay < offeredDelay)))
         {
             throw Fail(ExtErrorCode.NotOffered);
         }
@@ -214,10 +215,14 @@ public static class ExtCodec
             {
                 ushort pid = r.U16(), radius = r.U16();
                 byte kind = r.U8(), flags = r.U8();
-                if (kind > 7)
+                if (kind > 7 || radius > ShipVisualBody.MaxRadiusPx)
                     throw Fail(ExtErrorCode.Malformed);
-                ushort? sprite = (flags & 0x01) != 0 ? r.U16() : null;
-                return new ShipVisualBody(pid, radius, kind, sprite);
+                if ((flags & 0x01) == 0)
+                    return new ShipVisualBody(pid, radius, kind, null);
+                ushort sprite = r.U16(), sheetPack = r.U16();
+                if (sprite == 0 || sheetPack == ControlIdx)
+                    throw Fail(ExtErrorCode.Malformed);
+                return new ShipVisualBody(pid, radius, kind, sprite, sheetPack);
             }
             default:
                 throw Fail(ExtErrorCode.UnknownMsg);
@@ -277,6 +282,11 @@ public static class ExtCodec
                     caps = caps with { MaxDatagram = n };
                     break;
                 }
+                case CapId.PositionRate:
+                    if (valueLen != 1 || !IsPositionDelay(value[0]))
+                        throw Fail(ExtErrorCode.Malformed);
+                    caps = caps with { PositionRate = value[0] };
+                    break;
                 default:
                     // Unknown capability: skipped in CAPS, but a CAPS_ACK can only grant what was offered.
                     if (ack)
@@ -286,6 +296,8 @@ public static class ExtCodec
         }
         return caps;
     }
+
+    private static bool IsPositionDelay(byte delay) => delay is >= CapId.PositionRateMin and <= CapId.PositionRateMax;
 
     private static bool HasDuplicates(ReadOnlySpan<byte> values)
     {
@@ -362,12 +374,20 @@ public static class ExtCodec
                 w.Bytes(b.Body);
                 break;
             case ShipVisualBody b:
+                if (b.ShipKind > 7 || b.RadiusPx > ShipVisualBody.MaxRadiusPx
+                    || b.SpriteId.HasValue != b.SheetPackIdx.HasValue || b.SpriteId == 0 || b.SheetPackIdx == ControlIdx)
+                {
+                    throw Fail(ExtErrorCode.Malformed);
+                }
                 w.U16(b.Pid);
                 w.U16(b.RadiusPx);
                 w.U8(b.ShipKind);
                 w.U8(b.SpriteId.HasValue ? (byte)1 : (byte)0);
-                if (b.SpriteId is ushort sprite)
+                if (b.SpriteId is ushort sprite && b.SheetPackIdx is ushort sheetPack)
+                {
                     w.U16(sprite);
+                    w.U16(sheetPack);
+                }
                 break;
             default:
                 throw new ArgumentException($"unknown body type {body.GetType().Name}", nameof(body));
@@ -390,6 +410,12 @@ public static class ExtCodec
         }
         if (caps.Transport is { } transport) entries.Add((CapId.Transport, [.. transport]));
         if (caps.LoginToken) entries.Add((CapId.LoginToken, []));
+        if (caps.PositionRate is byte delay)
+        {
+            if (!IsPositionDelay(delay))
+                throw Fail(ExtErrorCode.Malformed);
+            entries.Add((CapId.PositionRate, [delay]));
+        }
 
         w.U8((byte)entries.Count);
         foreach ((byte id, byte[] value) in entries)
