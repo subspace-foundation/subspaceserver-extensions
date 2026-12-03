@@ -4,6 +4,7 @@
 //! ```text
 //! oss-ext-probe <mode> --server HOST:PORT --name NAME [--arena NAME] [--cache DIR] [--timeout SECS]
 //!               [--listen SECS] [--wait-players N] [--expect TEXT]
+//!               [--expect-position-rate N] [--settings-out FILE]
 //! ```
 //!
 //! Modes, each exiting 0 when its check holds and 1 otherwise:
@@ -35,6 +36,11 @@
 //! - `greet`: as `classic`, and expect a chat message containing `--expect`
 //!   (a server module's greeting).
 //!
+//! In every mode, `--settings-out` writes the SHA-256 of the settings packet the
+//! zone sent to FILE once playing, and `--expect-position-rate N` fails the run
+//! unless `CAPS_ACK` granted `position_rate` with a delay of N ticks (0: not
+//! granted, or no `CAPS_ACK` at all).
+//!
 //! Every line it prints starts with `probe:`.
 
 use std::net::UdpSocket;
@@ -56,6 +62,8 @@ struct Options {
     listen: Duration,
     wait_players: usize,
     expect: Option<String>,
+    expect_position_rate: Option<u8>,
+    settings_out: Option<std::path::PathBuf>,
 }
 
 const VOICE_PACK: &str = "example.voice-menu";
@@ -85,6 +93,8 @@ fn parse() -> Result<Options, String> {
         listen: Duration::from_secs(20),
         wait_players: 0,
         expect: None,
+        expect_position_rate: None,
+        settings_out: None,
     };
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -103,6 +113,14 @@ fn parse() -> Result<Options, String> {
                     Duration::from_secs(value()?.parse().map_err(|e| format!("--listen: {e}"))?)
             }
             "--expect" => o.expect = Some(value()?),
+            "--expect-position-rate" => {
+                o.expect_position_rate = Some(
+                    value()?
+                        .parse()
+                        .map_err(|e| format!("--expect-position-rate: {e}"))?,
+                )
+            }
+            "--settings-out" => o.settings_out = Some(value()?.into()),
             "--wait-players" => {
                 o.wait_players = value()?
                     .parse()
@@ -239,6 +257,7 @@ fn run(o: &Options) -> bool {
 
     let mut buf = vec![0u8; 2048];
     let mut listed: Option<usize> = None;
+    let mut position_rate: Option<u8> = None;
     let mut ready = 0usize;
     let mut refused_msg = false;
     let mut playing_at: Option<Instant> = None;
@@ -293,6 +312,11 @@ fn run(o: &Options) -> bool {
                     session.skip_registration();
                 }
                 SessionEvent::ExtGranted { grant, packs } => {
+                    position_rate = grant.caps.position_rate;
+                    println!(
+                        "probe: position_rate granted: {}",
+                        position_rate.map_or("no".into(), |d| format!("{d} ticks"))
+                    );
                     println!(
                         "probe: extensions granted: protocol {}, {} pack(s): {}",
                         grant.ext_protocol,
@@ -363,6 +387,22 @@ fn run(o: &Options) -> bool {
                 }
                 SessionEvent::Playing => {
                     println!("probe: playing ({} player(s))", session.players().count());
+                    if let Some(path) = &o.settings_out {
+                        let Some(settings) = session.settings() else {
+                            println!("probe: playing without a settings packet");
+                            return false;
+                        };
+                        let hex: String = oss_session::pack::sha256(&settings.to_bytes())
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect();
+                        println!("probe: settings sha256 {hex}");
+                        if let Err(e) = std::fs::write(path, &hex) {
+                            println!("probe: --settings-out: {e}");
+                            return false;
+                        }
+                    }
+
                     playing_at = Some(Instant::now());
                     asked_arena = false;
                     in_arena = None;
@@ -589,6 +629,13 @@ fn run(o: &Options) -> bool {
     }
     if temp_cache {
         let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+    if let Some(want) = o.expect_position_rate {
+        let got = position_rate.unwrap_or(0);
+        if got != want {
+            println!("probe: position_rate {got}, expected {want}");
+            return false;
+        }
     }
     if !ok {
         println!(

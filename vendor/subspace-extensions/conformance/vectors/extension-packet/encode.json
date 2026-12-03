@@ -1,7 +1,7 @@
 {
   "$schema": "../../schema/vectors.schema.json",
   "spec": "extension-packet",
-  "spec_version": "0.1.0",
+  "spec_version": "0.3.0",
   "description": "Encoding extension frames from their decoded form.",
   "cases": [
     {
@@ -362,7 +362,8 @@
             "pid": 42,
             "radius_px": 20,
             "ship_kind": 4,
-            "sprite_id": null
+            "sprite_id": null,
+            "sheet_pack_idx": null
           }
         }
       },
@@ -374,7 +375,7 @@
     },
     {
       "id": "encode-ship-visual-sprite",
-      "description": "SHIP_VISUAL with a sprite id.",
+      "description": "SHIP_VISUAL with a sprite id and its sheet's pack index.",
       "section": "ship_visual-s2c-0x12",
       "op": "encode",
       "input": {
@@ -387,13 +388,14 @@
             "pid": 258,
             "radius_px": 48,
             "ship_kind": 7,
-            "sprite_id": 9
+            "sprite_id": 9,
+            "sheet_pack_idx": 2
           }
         }
       },
       "expect": {
         "ok": {
-          "bytes_hex": "40011200ffff08000201300007010900"
+          "bytes_hex": "40011200ffff0a0002013000070109000200"
         }
       }
     },
@@ -506,6 +508,141 @@
           "body": {
             "sha256_hex": "1111111111111111111111111111111111111111111111111111111111111111",
             "zip_hex": "504b05060000"
+          }
+        }
+      },
+      "expect": {
+        "error": "malformed"
+      },
+      "tags": [
+        "negative"
+      ]
+    },
+    {
+      "id": "encode-ship-visual-worked-example",
+      "description": "The worked example: pid 42, radius 48, ship 4, sheet 7 of pack_idx 1.",
+      "section": "ship_visual-s2c-0x12",
+      "op": "encode",
+      "input": {
+        "via": "datagram",
+        "frame": {
+          "msg": "ship_visual",
+          "pack_idx": 65535,
+          "long": false,
+          "body": {
+            "pid": 42,
+            "radius_px": 48,
+            "ship_kind": 4,
+            "sprite_id": 7,
+            "sheet_pack_idx": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": {
+          "bytes_hex": "40011200ffff0a002a003000040107000100"
+        }
+      }
+    },
+    {
+      "id": "encode-caps-position-rate",
+      "description": "CAPS offering position_rate with a delay of 2 ticks.",
+      "section": "capabilities",
+      "op": "encode",
+      "input": {
+        "via": "datagram",
+        "frame": {
+          "msg": "caps",
+          "pack_idx": 65535,
+          "long": false,
+          "body": {
+            "ext_protocol": 1,
+            "api_version": 1,
+            "caps": {
+              "position_rate": 2
+            },
+            "packs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": {
+          "bytes_hex": "40010100ffff070001010108010200"
+        }
+      }
+    },
+    {
+      "id": "encode-caps-ack-position-rate",
+      "description": "CAPS_ACK granting position_rate with a delay of 5 ticks.",
+      "section": "capabilities",
+      "op": "encode",
+      "input": {
+        "via": "datagram",
+        "frame": {
+          "msg": "caps_ack",
+          "pack_idx": 65535,
+          "long": false,
+          "body": {
+            "ext_protocol": 1,
+            "caps": {
+              "position_rate": 5
+            },
+            "packs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": {
+          "bytes_hex": "40010200ffff0600010108010500"
+        }
+      }
+    },
+    {
+      "id": "encode-caps-position-rate-zero",
+      "description": "A position_rate delay of 0 cannot be encoded.",
+      "section": "capabilities",
+      "op": "encode",
+      "input": {
+        "via": "datagram",
+        "frame": {
+          "msg": "caps",
+          "pack_idx": 65535,
+          "long": false,
+          "body": {
+            "ext_protocol": 1,
+            "api_version": 1,
+            "caps": {
+              "position_rate": 0
+            },
+            "packs": []
+          }
+        }
+      },
+      "expect": {
+        "error": "malformed"
+      },
+      "tags": [
+        "negative"
+      ]
+    },
+    {
+      "id": "encode-caps-position-rate-too-large",
+      "description": "A position_rate delay of 101 cannot be encoded.",
+      "section": "capabilities",
+      "op": "encode",
+      "input": {
+        "via": "datagram",
+        "frame": {
+          "msg": "caps",
+          "pack_idx": 65535,
+          "long": false,
+          "body": {
+            "ext_protocol": 1,
+            "api_version": 1,
+            "caps": {
+              "position_rate": 101
+            },
+            "packs": []
           }
         }
       },

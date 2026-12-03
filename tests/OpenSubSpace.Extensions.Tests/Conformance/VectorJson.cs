@@ -90,6 +90,7 @@ internal static class VectorJson
             ["radius_px"] = b.RadiusPx,
             ["ship_kind"] = b.ShipKind,
             ["sprite_id"] = b.SpriteId is ushort s ? JsonValue.Create(s) : null,
+            ["sheet_pack_idx"] = b.SheetPackIdx is ushort sp ? JsonValue.Create(sp) : null,
         },
         _ => throw new ArgumentException(body.GetType().Name),
     };
@@ -104,6 +105,7 @@ internal static class VectorJson
         if (c.MaxDatagram is ushort md) o["max_datagram"] = md;
         if (c.Transport is { } transport) o["transport"] = new JsonArray([.. transport.Select(_ => (JsonNode)"quic")]);
         if (c.LoginToken) o["login_token"] = true;
+        if (c.PositionRate is byte delay) o["position_rate"] = delay;
         return o;
     }
 
@@ -135,7 +137,7 @@ internal static class VectorJson
             "tile_layer" => new TileLayerBody(Hex(body["body_hex"])),
             "pos_ext" => new PosExtBody(Hex(body["body_hex"])),
             "ship_visual" => new ShipVisualBody(
-                (ushort)body["pid"]!, (ushort)body["radius_px"]!, (byte)body["ship_kind"]!, (ushort?)body["sprite_id"]),
+                (ushort)body["pid"]!, (ushort)body["radius_px"]!, (byte)body["ship_kind"]!, (ushort?)body["sprite_id"], (ushort?)body["sheet_pack_idx"]),
             _ => throw new InvalidDataException($"unknown msg '{msg}'"),
         };
         return new ExtFrame((ushort)node["pack_idx"]!, (bool)node["long"]!, b);
@@ -153,6 +155,7 @@ internal static class VectorJson
             MaxDatagram = (ushort?)o["max_datagram"],
             Transport = o["transport"] is JsonArray t ? [.. t.Select(x => AlgorithmFromName((string)x!))] : null,
             LoginToken = o.ContainsKey("login_token"),
+            PositionRate = (byte?)o["position_rate"],
         };
     }
 
