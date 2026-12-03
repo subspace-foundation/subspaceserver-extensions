@@ -208,6 +208,8 @@ public static class ExtCodec
                 return new DataBody(payload.ToArray());
             case ExtMsg.TileLayer:
                 return new TileLayerBody(payload.ToArray());
+            case ExtMsg.PosExt:
+                return new PosExtBody(payload.ToArray());
             case ExtMsg.ShipVisual:
             {
                 ushort pid = r.U16(), radius = r.U16();
@@ -354,6 +356,9 @@ public static class ExtCodec
                 w.Bytes(b.Data);
                 break;
             case TileLayerBody b:
+                w.Bytes(b.Body);
+                break;
+            case PosExtBody b:
                 w.Bytes(b.Body);
                 break;
             case ShipVisualBody b:

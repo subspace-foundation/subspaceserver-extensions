@@ -1,4 +1,5 @@
 using SS.Core;
+using SS.Core.ComponentInterfaces;
 
 namespace OpenSubSpace.Extensions.Plugin;
 
@@ -27,4 +28,17 @@ public interface IExtensions : IComponentInterface
 
     /// <summary>Whether the player completed the handshake and holds (or was sent) the pack.</summary>
     bool HasPack(Player player, string packId);
+
+    /// <summary>
+    /// The capabilities the player's <c>CAPS_ACK</c> granted; <see cref="Capabilities.None"/>
+    /// for a player with no extension session (any client that never sent <c>CAPS</c>).
+    /// </summary>
+    Capabilities Granted(Player player);
+
+    /// <summary>
+    /// Sends <paramref name="body"/> as a control frame (<c>pack_idx</c> <c>0xFFFF</c>) in one
+    /// datagram. Returns <c>false</c>, sending nothing, if the player has no extension session,
+    /// the body is <c>DATA</c>, or the frame doesn't fit the datagram frame limit.
+    /// </summary>
+    bool SendControl(Player player, ExtBody body, NetSendFlags flags);
 }

@@ -65,6 +65,7 @@ public sealed class ExtensionModule(
     // Read on the network thread, changed by other modules on theirs.
     private readonly ConcurrentDictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
     private List<ZonePack> _catalog = [];
+    private bool _grantPositionsExt;
 
     private PlayerDataKey<PlayerExt> _pdKey;
     private ArenaDataKey<ArenaExt> _adKey;
@@ -79,6 +80,7 @@ public sealed class ExtensionModule(
         _pdKey = _playerData.AllocatePlayerData<PlayerExt>();
         _adKey = _arenaManager.AllocateArenaData<ArenaExt>();
         _catalog = LoadCatalog();
+        _grantPositionsExt = _config.GetInt(_config.Global, "Extensions", "PositionsExt", 1) != 0;
 
         ArenaActionCallback.Register(broker, Callback_ArenaAction);
         _network.AddPacket(ExtensionPacketType, Packet_Extension);
@@ -296,7 +298,7 @@ public sealed class ExtensionModule(
         ExtensionSession? session;
         try
         {
-            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session);
+            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session, _grantPositionsExt);
         }
         catch (ExtFrameException ex)
         {
@@ -310,9 +312,13 @@ public sealed class ExtensionModule(
             return;
         }
 
+        // The session is set before the CAPS_ACK is sent, so a POS_EXT can be queued as soon
+        // as the grant is on its way. If the reliable CAPS_ACK is delayed past one, the client
+        // drops that POS_EXT (it is not granted yet), and the next update replaces it.
         pd.Session = session;
         _network.SendToOne(player, ack, NetSendFlags.Reliable);
-        _log.LogP(LogLevel.Info, Name, player, $"CAPS answered: {session.Offered.Count} pack(s) offered.");
+        _log.LogP(LogLevel.Info, Name, player,
+            $"CAPS answered: {session.Offered.Count} pack(s) offered{(session.Granted.PositionsExt ? ", positions_ext granted" : "")}.");
     }
 
     private void OnPackWant(Player player, ExtensionSession session, byte[] sha256)
@@ -393,6 +399,28 @@ public sealed class ExtensionModule(
         }
 
         _network.SendToOne(player, frame, NetSendFlags.Reliable);
+        return true;
+    }
+
+    Capabilities IExtensions.Granted(Player player) => SessionOf(player)?.Granted ?? Capabilities.None;
+
+    bool IExtensions.SendControl(Player player, ExtBody body, NetSendFlags flags)
+    {
+        if (SessionOf(player) is null || body.Msg == ExtMsg.Data)
+            return false;
+
+        byte[] frame;
+        try
+        {
+            frame = ExtCodec.Encode(new ExtFrame(ExtCodec.ControlIdx, Long: false, body), FrameVia.Datagram);
+        }
+        catch (ExtFrameException ex)
+        {
+            _log.LogP(LogLevel.Warn, Name, player, $"{body.Msg} can't be sent: {ex.Code}.");
+            return false;
+        }
+
+        _network.SendToOne(player, frame, flags);
         return true;
     }
 
