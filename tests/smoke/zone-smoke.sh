@@ -13,10 +13,16 @@
 #   7. Voice Menu: two clients with the pack both get PLAY for clip 1; the sender's
 #      spam is dropped and clip 4 is answered with NACK to the sender alone; a
 #      classic client in the same arena gets nothing and stays connected;
-#   8. the zone is still running and logged no exception.
+#   8. the Voice Menu pack oss-client ships (examples/voice-menu.zip), run by
+#      oss-bot clients that execute its Lua script: one opens the menu (F3) and
+#      asks for clip 2, and both pack holders play sounds/clip2.wav; a classic
+#      oss-bot in the arena gets nothing and stays on; a reconnect takes the pack
+#      from the cache;
+#   9. the zone is still running and logged no exception;
+#  10. after a restart offering version 1.0.1, the pack is downloaded again.
 #
 # Usage: tests/smoke/zone-smoke.sh [work-dir]
-# Needs the .NET 10 SDK, a Rust toolchain (1.88+) and git.
+# Needs the .NET 10 SDK, a Rust toolchain (1.88+), git, zip and unzip.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -69,8 +75,8 @@ perl -0pi -e "s/\[ Listen \]\nPort = \d+\nBindAddress = /[ Listen ]\nPort = $por
 grep -q "Port = $port" "$zone/conf/global.conf"
 
 # One pack in the zone's catalog, and an arena that requires it. Public arenas require nothing.
+# The pack is oss-client's shipped examples/voice-menu.zip, copied in once the client is fetched.
 mkdir -p "$zone/packs" "$zone/arenas/packs"
-cp "$root/vendor/subspace-extensions/conformance/fixtures/pack-format/voice-menu.zip" "$zone/packs/example.voice-menu-1.0.0.zip"
 printf '\n[ Packs ]\nOptional = example.voice-menu 1.0.0\n' >> "$zone/conf/global.conf"
 printf '#include arenas/(default)/arena.conf\n\n[ Packs ]\nRequired = example.voice-menu 1.0.0\n' > "$zone/arenas/packs/arena.conf"
 
@@ -97,8 +103,11 @@ fetch "$OSS_CORE_REPO" "$OSS_CORE_COMMIT" "$work/rust/oss-core"
 fetch "$OSS_CLIENT_REPO" "$OSS_CLIENT_COMMIT" "$work/rust/oss-client"
 rm -rf "$work/rust/oss-client/crates/oss-ext-probe"
 cp -R "$root/tests/smoke/probe" "$work/rust/oss-client/crates/oss-ext-probe"
-cargo build --release --quiet --manifest-path "$work/rust/oss-client/Cargo.toml" -p oss-ext-probe
+cargo build --release --quiet --manifest-path "$work/rust/oss-client/Cargo.toml" -p oss-ext-probe -p oss-bot
 probe="$work/rust/oss-client/target/release/oss-ext-probe"
+bot="$work/rust/oss-client/target/release/oss-bot"
+pack_zip="$work/rust/oss-client/examples/voice-menu.zip"
+cp "$pack_zip" "$zone/packs/example.voice-menu-1.0.0.zip"
 
 # ---- run -------------------------------------------------------------------------
 
@@ -106,7 +115,8 @@ step "zone"
 log="$work/server.log"
 dotnet "$work/server/SubspaceServer.dll" "$zone" > "$log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+stop_zone() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
+trap stop_zone EXIT
 
 loaded="Loaded module \[$lua_type\]"
 for _ in $(seq "$timeout_s"); do
@@ -142,7 +152,7 @@ run_probe "classic client: public arena" classic --name ClassicProbe
 run_probe "classic client: refused from the pack arena" refused --name RefusedProbe --arena packs
 run_probe "malformed extension frames" malformed --name JunkProbe
 run_probe "extension client again: pack from its cache, public arena" caps --name ExtProbe2 --cache "$work/probe-cache"
-run_probe "held entry: sent into the pack arena once the pack is sent" held --name HeldProbe --arena packs --cache "$work/probe-cache"
+run_probe "held entry: sent into the pack arena once the pack is sent" held --name HeldProbe --arena packs --pack-file "$pack_zip"
 
 # Voice Menu, in the public arena: two listeners (one with the pack, one classic)
 # stay while the sender plays clip 1, spams, then asks for clip 4. Each downloads the
@@ -166,6 +176,50 @@ for who in listen:$listen_pid classic:$classic_pid; do
 done
 cat "$work/VoiceListen.out" "$work/VoiceClassic.out"
 
+# The same pack end to end, as a player's client runs it: oss-bot downloads it, runs its
+# Lua script, presses F3 then 2 for it, and logs each sound the script plays.
+step "voice menu pack: oss-client's examples/voice-menu.zip run by its Lua script"
+bot_run() { # log-name name args...
+  local name="$1"; shift
+  "$bot" --server "127.0.0.1:$port" --name "$name" --new-user -v "$@" > "$work/$name.log" 2>&1
+}
+bot_expect() { # log-name text
+  if ! grep -q -- "$2" "$work/$1.log"; then
+    echo "FAILED: $1: expected \"$2\"" >&2
+    cat "$work/$1.log" >&2
+    failed=1
+  fi
+}
+bot_refuse() { # log-name text
+  if grep -q -- "$2" "$work/$1.log"; then
+    echo "FAILED: $1: did not expect \"$2\"" >&2
+    failed=1
+  fi
+}
+rm -rf "$work/bot-cache-a" "$work/bot-cache-b"
+# --duration counts from the start, --key from arrival in the arena; SubspaceServer
+# sends the map slowly (about 4 s here), so the runs leave room for it.
+bot_run PackListen --pack-cache "$work/bot-cache-a" --duration 26 & bot_listen_pid=$!
+bot_run PackClassic --no-extensions --duration 26 & bot_classic_pid=$!
+sleep 2
+bot_run PackAsker --pack-cache "$work/bot-cache-b" --key 2:F3 --key 2.5:2 --duration 20 || true
+wait "$bot_listen_pid" || true
+wait "$bot_classic_pid" || true
+bot_expect PackListen "pack example.voice-menu 1.0.0 ready (downloaded)"
+bot_expect PackAsker "Voice Menu: press F3"
+bot_expect PackAsker "pack example.voice-menu plays sounds/clip2.wav"
+bot_expect PackListen "pack example.voice-menu plays sounds/clip2.wav"
+bot_refuse PackListen "plays sounds/clip1.wav"
+bot_refuse PackListen "plays sounds/clip3.wav"
+bot_refuse PackClassic "pack example.voice-menu"
+bot_refuse PackClassic "disconnected:"
+bot_expect PackClassic "time is up"
+grep -h "pack example.voice-menu\|Voice Menu\|key " "$work"/Pack*.log || true
+
+step "voice menu pack: a reconnect takes it from the cache"
+bot_run PackAgain --pack-cache "$work/bot-cache-a" --duration 5 || true
+bot_expect PackAgain "pack example.voice-menu 1.0.0 ready (from the cache)"
+
 run_probe "lua module: greeting on arena enter, beside a runaway module" greet --name LuaProbe --arena lua --expect "Welcome to the Lua arena, LuaProbe"
 run_probe "lua module: the zone still serves a second visitor" greet --name LuaProbe2 --arena lua --expect "visitor #2"
 if ! grep -a -q "runaway: .*budget" "$log"; then
@@ -184,6 +238,31 @@ if grep -a -n "Exception" "$log"; then
 fi
 echo "--- extension log lines"
 grep -a "ExtensionModule\|VoiceModule\|LuaModule" "$log" || true
+
+# A new version of the pack: the zone restarts offering 1.0.1, and a client whose cache
+# holds 1.0.0 downloads it again.
+step "voice menu pack: version 1.0.1 is downloaded again"
+stop_zone
+rm -rf "$work/pack-101"
+mkdir -p "$work/pack-101"
+(cd "$work/pack-101" && unzip -q "$pack_zip" \
+  && sed -i.orig 's/^version = "1.0.0"$/version = "1.0.1"/' manifest.toml && rm manifest.toml.orig \
+  && zip -q -X -r "$zone/packs/example.voice-menu-1.0.1.zip" manifest.toml scripts sounds)
+perl -pi -e 's/example\.voice-menu 1\.0\.0/example.voice-menu 1.0.1/' "$zone/conf/global.conf" "$zone/arenas/packs/arena.conf"
+log="$work/server-101.log"
+dotnet "$work/server/SubspaceServer.dll" "$zone" > "$log" 2>&1 &
+pid=$!
+for _ in $(seq "$timeout_s"); do
+  grep -q "$loaded" "$log" && sleep 2 && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 1
+done
+bot_run PackBumped --pack-cache "$work/bot-cache-a" --duration 5 || true
+bot_expect PackBumped "pack example.voice-menu 1.0.1 ready (downloaded)"
+if grep -a -n "Exception" "$log"; then
+  echo "FAILED: the restarted zone logged an exception" >&2
+  failed=1
+fi
 
 if [ "$failed" -ne 0 ]; then
   echo "--- server log tail" >&2

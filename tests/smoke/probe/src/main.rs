@@ -17,10 +17,13 @@
 //!   expect the zone's refusal.
 //! - `malformed`: connect unencrypted, play, write malformed extension frames
 //!   straight onto the connection, then check the zone still answers.
-//! - `held`: connect unencrypted with the pack already in `--cache` (so the
-//!   session asks for nothing), ask for an arena that requires it, expect the
-//!   zone to hold the entry, then write a `PACK_WANT` onto the connection and
-//!   expect to be sent into the arena once the pack has been sent.
+//! - `held`: connect unencrypted as a classic session, write a `CAPS` that
+//!   lists no packs onto the connection (so the zone knows the client holds
+//!   nothing, and the session asks for nothing), change to an arena that
+//!   requires a pack, expect the zone to hold the entry, then write a
+//!   `PACK_WANT` for `--pack-file`'s hash and expect to be sent into the arena
+//!   once the pack has been sent. (oss-session lists the packs in its cache in
+//!   its own `CAPS` and fetches the rest at once, so it can't be held itself.)
 //! - `voice-listen`: as `caps`, then listen for `--listen` seconds in the
 //!   arena and expect exactly one Voice Menu `PLAY`, for clip 1.
 //! - `voice-send`: as `caps` but unencrypted; wait for `--wait-players` other
@@ -37,6 +40,7 @@
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
+use oss_proto::ext;
 use oss_session::pack::PackCache;
 use oss_session::security::{MechanismRegistry, SecurityMode, client_handshake, context};
 use oss_session::{Session, SessionConfig, SessionEvent, State};
@@ -47,6 +51,7 @@ struct Options {
     name: String,
     arena: Option<String>,
     cache: Option<std::path::PathBuf>,
+    pack_file: Option<std::path::PathBuf>,
     timeout: Duration,
     listen: Duration,
     wait_players: usize,
@@ -75,6 +80,7 @@ fn parse() -> Result<Options, String> {
         name: "probe".into(),
         arena: None,
         cache: None,
+        pack_file: None,
         timeout: Duration::from_secs(60),
         listen: Duration::from_secs(20),
         wait_players: 0,
@@ -87,6 +93,7 @@ fn parse() -> Result<Options, String> {
             "--name" => o.name = value()?,
             "--arena" => o.arena = Some(value()?),
             "--cache" => o.cache = Some(value()?.into()),
+            "--pack-file" => o.pack_file = Some(value()?.into()),
             "--timeout" => {
                 o.timeout =
                     Duration::from_secs(value()?.parse().map_err(|e| format!("--timeout: {e}"))?)
@@ -106,6 +113,9 @@ fn parse() -> Result<Options, String> {
     }
     if o.server.is_empty() {
         return Err("--server needed".into());
+    }
+    if o.mode == "held" && (o.pack_file.is_none() || o.arena.is_none()) {
+        return Err("held needs --pack-file and --arena".into());
     }
     Ok(o)
 }
@@ -147,10 +157,7 @@ fn main() {
 }
 
 fn run(o: &Options) -> bool {
-    let caps = matches!(
-        o.mode.as_str(),
-        "caps" | "held" | "voice-listen" | "voice-send"
-    );
+    let caps = matches!(o.mode.as_str(), "caps" | "voice-listen" | "voice-send");
     let unencrypted = matches!(o.mode.as_str(), "malformed" | "held" | "voice-send");
     let temp_cache = o.cache.is_none();
     let cache_dir = o.cache.clone().unwrap_or_else(|| {
@@ -178,12 +185,24 @@ fn run(o: &Options) -> bool {
     };
     let bound_port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
 
+    // The hash `held` asks for, from the zone's own pack archive.
+    let want_sha = match o.pack_file.as_ref().map(std::fs::read) {
+        Some(Ok(bytes)) => Some(oss_session::pack::sha256(&bytes)),
+        Some(Err(e)) => {
+            println!("probe: --pack-file: {e}");
+            return false;
+        }
+        None => None,
+    };
+    let held = o.mode == "held";
+
     let cfg = SessionConfig {
         name: o.name.clone(),
         password: "probe".into(),
-        arena: o.arena.clone(),
+        // `held` logs in to the public arena and changes to `--arena` after its CAPS.
+        arena: if held { None } else { o.arena.clone() },
         new_user: true,
-        extensions: if caps || unencrypted {
+        extensions: if (caps || unencrypted) && !held {
             SessionConfig::default().extensions
         } else {
             None
@@ -225,9 +244,11 @@ fn run(o: &Options) -> bool {
     let mut playing_at: Option<Instant> = None;
     let mut junk_sent = false;
     let mut asked_arena = false;
-    let mut required: Vec<[u8; 32]> = Vec::new();
     let mut held_msg = false;
+    let mut caps_sent_at: Option<Instant> = None;
+    let mut go_sent = false;
     let mut want_sent = false;
+    let mut arena_asked_at: Option<Instant> = None;
     let mut in_arena: Option<String> = None;
     let mut asked_after_junk = false;
     let mut ok = false;
@@ -299,11 +320,6 @@ fn run(o: &Options) -> bool {
                         .iter()
                         .find(|p| p.pack.id == VOICE_PACK)
                         .map(|p| p.pack_idx);
-                    required = packs
-                        .iter()
-                        .filter(|p| p.required || o.mode == "held")
-                        .map(|p| p.pack.sha256)
-                        .collect();
                 }
                 SessionEvent::PackReady {
                     listing, cached, ..
@@ -393,25 +409,56 @@ fn run(o: &Options) -> bool {
                 }
             }
             "held" => {
-                if held_msg && !want_sent && playing_at.is_some() {
-                    for sha in &required {
-                        let mut f = vec![0x40, 0x01, 0x03, 0x00, 0xff, 0xff, 0x20, 0x00];
-                        f.extend_from_slice(sha);
-                        let _ = socket.send(&f);
+                if playing_at.is_some() && caps_sent_at.is_none() {
+                    let offer = ext::Caps {
+                        ext_protocol: ext::PROTO,
+                        api_version: 1,
+                        caps: ext::Capabilities::default(),
+                        packs: Vec::new(),
+                    };
+                    match ext::Frame::control(ext::Message::Caps(offer)).encode(ext::Via::DATAGRAM)
+                    {
+                        Ok(f) => {
+                            let _ = socket.send(&f);
+                            println!("probe: sent CAPS listing no packs");
+                        }
+                        Err(e) => {
+                            println!("probe: CAPS: {e}");
+                            return false;
+                        }
                     }
-                    println!(
-                        "probe: entry held; sent PACK_WANT for {} pack(s)",
-                        required.len()
-                    );
+                    caps_sent_at = Some(Instant::now());
+                }
+                if !go_sent
+                    && caps_sent_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+                    && let Some(arena) = &o.arena
+                {
+                    // As Continuum's ?go does: the client asks to enter the arena.
+                    session.change_arena(arena);
+                    println!("probe: asked to enter {arena}");
+                    go_sent = true;
+                }
+                if held_msg
+                    && !want_sent
+                    && let Some(sha) = want_sha
+                {
+                    let mut f = vec![0x40, 0x01, 0x03, 0x00, 0xff, 0xff, 0x20, 0x00];
+                    f.extend_from_slice(&sha);
+                    let _ = socket.send(&f);
+                    println!("probe: entry held; sent PACK_WANT");
                     want_sent = true;
                 }
-                if want_sent && playing_at.is_some() {
+                if want_sent {
+                    // Ask which arena this is (?arena marks your own) until the
+                    // zone has moved the player into the one it asked for.
                     match (&o.arena, &in_arena) {
-                        (Some(_), None) if !asked_arena => {
-                            session.send_chat(oss_session::chat_type::PUBLIC, 0, "?arena");
-                            asked_arena = true;
-                        }
                         (Some(want), Some(got)) if got.eq_ignore_ascii_case(want) => ok = true,
+                        _ if arena_asked_at
+                            .is_none_or(|t| t.elapsed() > Duration::from_secs(1)) =>
+                        {
+                            session.send_chat(oss_session::chat_type::PUBLIC, 0, "?arena");
+                            arena_asked_at = Some(Instant::now());
+                        }
                         _ => {}
                     }
                 }
