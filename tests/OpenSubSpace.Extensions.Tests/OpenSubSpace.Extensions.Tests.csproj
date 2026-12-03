@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
+    <ProjectReference Include="../../src/OpenSubSpace.Extensions.Plugin/OpenSubSpace.Extensions.Plugin.csproj" />
+    <!-- The real server assemblies, to load the module the way a zone does. -->
+    <ProjectReference Include="../../external/SubspaceServer/src/Core/Core.csproj" />
+    <ProjectReference Include="../../external/SubspaceServer/src/Packets/Packets.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../vendor/subspace-extensions/conformance/vectors/**/*.json"
+          LinkBase="vectors" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

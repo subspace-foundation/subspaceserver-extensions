@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The SubspaceServer plugin. Built the way SubspaceServer's own plugin projects are
+    (see its developer guide): dynamically loadable, and compiled against the server's
+    assemblies without copying them, since the server already has them loaded.
+  -->
+  <PropertyGroup>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../external/SubspaceServer/src/Core/Core.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>all</ExcludeAssets>
+    </ProjectReference>
+    <ProjectReference Include="../../external/SubspaceServer/src/Packets/Packets.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>all</ExcludeAssets>
+    </ProjectReference>
+    <ProjectReference Include="../../external/SubspaceServer/src/Utilities/Utilities.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>all</ExcludeAssets>
+    </ProjectReference>
+    <ProjectReference Include="../OpenSubSpace.Extensions/OpenSubSpace.Extensions.csproj" />
+  </ItemGroup>
+
+</Project>
