@@ -494,4 +494,34 @@ public class AntiCheatRulesTests
         Assert.Empty(p.Recent);
         Assert.Null(p.Limits);
     }
+
+    // ---- SubspaceServer's own fast-bombing check ----
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("0")]
+    [InlineData("None")]
+    [InlineData("NONE")]
+    [InlineData("none")]
+    public void CheckFastBombing_off(string? value) =>
+        Assert.Equal(FastBombing.None, NativeChecks.ParseCheckFastBombing(value));
+
+    [Theory]
+    [InlineData("1", FastBombing.Alert)]
+    [InlineData("Alert", FastBombing.Alert)]
+    [InlineData("FILTER", FastBombing.Filter)]
+    [InlineData("kick", FastBombing.Kick)]
+    [InlineData("7", FastBombing.Alert | FastBombing.Filter | FastBombing.Kick)]
+    [InlineData("Alert, Kick", FastBombing.Alert | FastBombing.Kick)]
+    public void CheckFastBombing_on(string value, FastBombing expected) =>
+        Assert.Equal(expected, NativeChecks.ParseCheckFastBombing(value));
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("on")]
+    [InlineData("Alert+Kick")]
+    public void CheckFastBombing_unrecognised_is_null_for_a_warning(string value) =>
+        Assert.Null(NativeChecks.ParseCheckFastBombing(value));
 }
