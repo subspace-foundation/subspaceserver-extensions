@@ -20,7 +20,8 @@ public sealed class FakeConfig(Dictionary<string, string> global) : IConfigManag
     public Task<ConfigHandle?> OpenConfigFileAsync(string? arena, string? name, ConfigChangedDelegate changedCallback) => throw Unused();
     public Task<ConfigHandle?> OpenConfigFileAsync<TState>(string? arena, string? name, ConfigChangedDelegate<TState> changedCallback, TState state) => throw Unused();
     public void CloseConfigFile(ConfigHandle handle) => throw Unused();
-    public int GetInt(ConfigHandle handle, ReadOnlySpan<char> section, ReadOnlySpan<char> key, int defaultValue) => throw Unused();
+    public int GetInt(ConfigHandle handle, ReadOnlySpan<char> section, ReadOnlySpan<char> key, int defaultValue) =>
+        int.TryParse(GetStr(handle, section, key), out int v) ? v : defaultValue;
     public bool GetBool(ConfigHandle handle, ReadOnlySpan<char> section, ReadOnlySpan<char> key, bool defaultValue) => throw Unused();
     public T GetEnum<T>(ConfigHandle handle, ReadOnlySpan<char> section, ReadOnlySpan<char> key, T defaultValue) where T : struct, Enum => throw Unused();
     public void SetStr(ConfigHandle handle, string section, string key, string value, string? comment, bool permanent, ModifyOptions options = ModifyOptions.None) => throw Unused();

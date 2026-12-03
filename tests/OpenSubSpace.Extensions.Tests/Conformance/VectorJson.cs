@@ -19,6 +19,7 @@ internal static class VectorJson
         [ExtMsg.Data] = "data",
         [ExtMsg.TileLayer] = "tile_layer",
         [ExtMsg.ShipVisual] = "ship_visual",
+        [ExtMsg.PosExt] = "pos_ext",
     };
 
     public static string ErrorName(ExtErrorCode code) => code switch
@@ -82,6 +83,7 @@ internal static class VectorJson
         PackUnavailableBody b => new JsonObject { ["sha256_hex"] = Hex(b.Sha256), ["reason"] = b.Reason },
         DataBody b => new JsonObject { ["data_hex"] = Hex(b.Data) },
         TileLayerBody b => new JsonObject { ["body_hex"] = Hex(b.Body) },
+        PosExtBody b => new JsonObject { ["body_hex"] = Hex(b.Body) },
         ShipVisualBody b => new JsonObject
         {
             ["pid"] = b.Pid,
@@ -131,6 +133,7 @@ internal static class VectorJson
             "pack_unavailable" => new PackUnavailableBody(Hex(body["sha256_hex"]), (byte)body["reason"]!),
             "data" => new DataBody(Hex(body["data_hex"])),
             "tile_layer" => new TileLayerBody(Hex(body["body_hex"])),
+            "pos_ext" => new PosExtBody(Hex(body["body_hex"])),
             "ship_visual" => new ShipVisualBody(
                 (ushort)body["pid"]!, (ushort)body["radius_px"]!, (byte)body["ship_kind"]!, (ushort?)body["sprite_id"]),
             _ => throw new InvalidDataException($"unknown msg '{msg}'"),
