@@ -18,7 +18,7 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu and `POS_EXT` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -56,7 +56,8 @@ and add it to `conf/Modules.config`, after the network module:
 ```
 
 The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionsExtModule`,
-each under `OpenSubSpace.Extensions.Plugin`) go after it, from the same DLL.
+`AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
+the same DLL. The anti-cheat module doesn't need the extension module.
 
 ## Packs
 
@@ -124,6 +125,67 @@ weapon word, the bounty and the latency, with coordinates at full precision (pix
 Clients that never send `CAPS`, and those not granted `positions_ext`, are relayed exactly
 as before. Load it after the extension module. Other position advisors loaded after it don't
 see the updates it takes for `POS_EXT` clients, so load `ViewCapModule` (see View cap) before it.
+
+## Anti-cheat
+
+`AntiCheatModule` runs per-packet plausibility checks with a per-player trust score: the
+checks of oss-server's `anticheat` module that need no physics, with its setting names,
+defaults and weights. An open client makes the exe checksum worthless, so the server has to
+notice what a modified client does.
+
+It is **off by default**, and log-only when on: nothing happens to a player unless `Action`
+is raised.
+
+```ini
+[ AntiCheat ]
+Enabled = 0              ; run the checks
+Action = 0               ; 0 log only, 1 spec below SpecTrust, 2 also kick below KickTrust
+SpecTrust = 40
+KickTrust = 10
+RecoverPerMinute = 10    ; trust regained per minute
+Cooldown = 5             ; seconds: each check counts at most once per this
+ClockWindow = 20         ; seconds
+ClockWindows = 2         ; drifting windows in a row before the clock check counts
+ClockDrift = 5           ; percent the client's clock may run fast
+FireDelaySlack = 2       ; ticks forgiven on fire delays
+MaxPositionsPerSecond = 100
+ClockWeight = 30         ; trust lost per finding
+FireRateWeight = 10
+WeaponLevelWeight = 25
+FloodWeight = 10
+ItemWeight = 50
+```
+
+| Check | Finds |
+|---|---|
+| clock | Position timestamps running more than `ClockDrift` percent ahead of the server's clock over `ClockWindows` windows in a row (a timer speed hack). A timestamp that goes backwards starts a new window. |
+| fire rate | Bullets, bombs or mines, on the client's own timestamps, closer than `BulletFireDelay`/`MultiFireDelay`, `BombFireDelay` or `LandmineFireDelay` less `FireDelaySlack`. A duplicated packet is not a second shot. |
+| weapon level | Guns or bombs above `MaxGuns`/`MaxBombs`, with one more for flag carriers and, with `Soccer:UseFlagger`, ball carriers. |
+| flood | More than `MaxPositionsPerSecond` position packets in a second. |
+| item | A repel, burst, decoy, thor or brick used when the ship can't hold one. The bound is what the ship spawns with (every item's maximum when `InitialBounty` hands out random prizes), plus greens, kill greens and a teammate's green shared under `PrizeShareLimit`, less the uses seen. A multiprize makes every item unknown again. |
+
+Ship values are the player's effective client settings, overrides included. Players with
+`bypasssecurity` and bots are exempt. A player specced by `Action = 1` can't take a ship until
+trust is back above `SpecTrust`; staff get a moderator message, and `?trust [-r]` shows a
+player's trust and recent findings, or resets them.
+
+What SubspaceServer already does, and the module leaves to it:
+
+- **Fast bombing.** `Misc:CheckFastBombing` judges bomb, mine and thor delays (alert, filter,
+  kick). Where it is on, the fire rate check leaves bombs and mines to it and checks bullets
+  only; where it is off (its default), the module checks all three.
+- **Position checksums.** Packets with a bad checksum are dropped before the module sees
+  them.
+- **Client checksums.** The `Security` module's exe, settings and map checksums
+  (`Security:SecurityKickoff`).
+- **Lag.** `[Lag]` specs or ignores the weapons of players over its ping and loss limits.
+- **Deaths without firing.** `Security:MaxDeathWithoutFiring`.
+
+SubspaceServer raises its position callback only for players in a ship, so the clock and
+flood checks judge ships, not spectators. Prizes given with `IGame.GivePrize` (`?prize`,
+other modules) are invisible to the plugin; a module that gives prizes should also call
+`IAntiCheat.PrizeGiven`, or a later use of the item may count. The physics checks (speed,
+walls, energy, flash jumps) need oss-sim and are not ported.
 
 ## Voice Menu
 
@@ -276,7 +338,8 @@ until SubspaceServer handles these types itself.
 8. Lua: a client entering the `lua` arena is greeted by the sample module, beside a
    runaway module the budget stops; a second visitor is counted from the module's
    saved data;
-9. the zone is still running and logged no exception.
+9. the zone is still running and logged no exception, with the anti-cheat module checking
+   every arena (log-only).
 
 ## Licence
 
