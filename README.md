@@ -18,7 +18,7 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu and `POS_EXT` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -55,8 +55,8 @@ and add it to `conf/Modules.config`, after the network module:
 <module type="OpenSubSpace.Extensions.Plugin.ExtensionModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
 ```
 
-The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionsExtModule`,
-`AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
+The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionRateModule`,
+`Positions.PositionsExtModule`, `AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
 the same DLL. The anti-cheat module doesn't need the extension module.
 
 ## Packs
@@ -125,6 +125,42 @@ weapon word, the bounty and the latency, with coordinates at full precision (pix
 Clients that never send `CAPS`, and those not granted `positions_ext`, are relayed exactly
 as before. Load it after the extension module. Other position advisors loaded after it don't
 see the updates it takes for `POS_EXT` clients, so load `ViewCapModule` (see View cap) before it.
+
+## Position rate
+
+`PositionRateModule` is the server side of the spec page `position-rate` (0.1.0), as in
+oss-server. The extension module grants `position_rate` (cap `0x08`) to a client that offers
+it, with a delay of the longer of the client's offer and `Extensions:PositionDelay`, at most
+100 ticks:
+
+```ini
+[ Extensions ]
+PositionDelay = 5   ; the default (20 positions a second); 0 grants it to nobody
+```
+
+The grant travels in `CAPS_ACK` only. The settings packet is unchanged, so Continuum and
+classic clients keep the arena's `Misc:SendPositionDelay`. A granted client then sends
+positions every `delay` ticks, and SubspaceServer relays each one as usual. The module, a
+position advisor, decides which of them each recipient gets:
+
+- A recipient that holds the grant itself and has the sender on screen (within its
+  `Xres + Yres`), spectates it or rides it as a turret gets every update.
+- Every other recipient SubspaceServer chose (classic clients, and granted ones that see the
+  sender only on radar) gets the updates that are due on the spec's slot grid: about one per
+  `Misc:SendPositionDelay` (0 counts as 10), as if the sender were classic.
+- Weapons, flashes and safe-zone transitions are always due, and so never thinned. So are
+  the positions a player is sent as it enters the game. Classic senders are never touched.
+
+One difference from oss-server: SubspaceServer sends a random share of antiwarp positions to
+everyone, and advisors can't see which. Such a packet from a fast sender can be thinned for
+a far recipient; the next due one follows within an interval.
+
+Load it after the extension module and **before** `PositionsExtModule`, which takes its
+clients' updates in its own advisor:
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.Positions.PositionRateModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
 
 ## Anti-cheat
 
