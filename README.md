@@ -438,6 +438,18 @@ an unmodified server the module loads but receives no frames.
 the smoke test applies it to a copy of the pinned server. Apply it to your server build
 until SubspaceServer handles these types itself.
 
+## Matchmaking stats database
+
+SubspaceServer's matchmaking modules can save every match and rate players
+through its PostgreSqlGameStats module. `deploy/stats-db` starts the database
+it needs with one command (`docker compose up -d --build --wait`), with the
+[subspace-stats-db](https://github.com/gigamon-dev/subspace-stats-db) schema
+pinned to one commit and separate logins for the zone and a web site.
+[docs/matchmaking-host-guide.md](docs/matchmaking-host-guide.md) covers
+wiring a zone to it, checking it works, and turning it off.
+`deploy/stats-db/smoke.sh` checks it from scratch; the `stats-db` CI job runs
+it.
+
 ## Smoke test
 
 `tests/smoke/zone-smoke.sh` runs a patched zone on `127.0.0.1:47000` (override with

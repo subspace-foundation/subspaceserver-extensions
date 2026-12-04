@@ -1,0 +1,230 @@
+{
+  "game_type_id": "2",
+  "zone_server_name": "Example Zone",
+  "arena": "2v2",
+  "box_number": 1,
+  "lvl_file_name": "example.lvl",
+  "lvl_checksum": 4711,
+  "start_timestamp": "2026-01-02 12:00",
+  "end_timestamp": "2026-01-02 12:10",
+  "replay_path": null,
+  "players": {
+    "alpha one": {
+      "squad": "",
+      "x_res": 1024,
+      "y_res": 768
+    },
+    "bravo two": {
+      "squad": "",
+      "x_res": 1024,
+      "y_res": 768
+    },
+    "charlie three": {
+      "squad": "",
+      "x_res": 1024,
+      "y_res": 768
+    },
+    "delta four": {
+      "squad": "",
+      "x_res": 1024,
+      "y_res": 768
+    }
+  },
+  "team_stats": [
+    {
+      "freq": 100,
+      "is_winner": true,
+      "score": 1,
+      "player_slots": [
+        {
+          "player_stats": [
+            {
+              "player": "alpha one",
+              "play_duration": "PT00:10:00",
+              "lag_outs": 0,
+              "kills": 0,
+              "deaths": 0,
+              "knockouts": 0,
+              "team_kills": 0,
+              "solo_kills": 0,
+              "assists": 0,
+              "forced_reps": 0,
+              "gun_damage_dealt": 0,
+              "bomb_damage_dealt": 0,
+              "team_damage_dealt": 0,
+              "gun_damage_taken": 0,
+              "bomb_damage_taken": 0,
+              "team_damage_taken": 0,
+              "self_damage": 0,
+              "kill_damage": 0,
+              "team_kill_damage": 0,
+              "forced_rep_damage": 0,
+              "bullet_fire_count": 0,
+              "bomb_fire_count": 0,
+              "mine_fire_count": 0,
+              "bullet_hit_count": 0,
+              "bomb_hit_count": 0,
+              "mine_hit_count": 0,
+              "first_out": 0,
+              "wasted_energy": 0,
+              "wasted_repel": 0,
+              "wasted_rocket": 0,
+              "wasted_thor": 0,
+              "wasted_burst": 0,
+              "wasted_decoy": 0,
+              "wasted_portal": 0,
+              "wasted_brick": 0,
+              "ship_usage": {
+                "warbird": "PT00:10:00"
+              },
+              "rating_change": 12
+            }
+          ]
+        },
+        {
+          "player_stats": [
+            {
+              "player": "bravo two",
+              "play_duration": "PT00:10:00",
+              "lag_outs": 0,
+              "kills": 0,
+              "deaths": 0,
+              "knockouts": 0,
+              "team_kills": 0,
+              "solo_kills": 0,
+              "assists": 0,
+              "forced_reps": 0,
+              "gun_damage_dealt": 0,
+              "bomb_damage_dealt": 0,
+              "team_damage_dealt": 0,
+              "gun_damage_taken": 0,
+              "bomb_damage_taken": 0,
+              "team_damage_taken": 0,
+              "self_damage": 0,
+              "kill_damage": 0,
+              "team_kill_damage": 0,
+              "forced_rep_damage": 0,
+              "bullet_fire_count": 0,
+              "bomb_fire_count": 0,
+              "mine_fire_count": 0,
+              "bullet_hit_count": 0,
+              "bomb_hit_count": 0,
+              "mine_hit_count": 0,
+              "first_out": 0,
+              "wasted_energy": 0,
+              "wasted_repel": 0,
+              "wasted_rocket": 0,
+              "wasted_thor": 0,
+              "wasted_burst": 0,
+              "wasted_decoy": 0,
+              "wasted_portal": 0,
+              "wasted_brick": 0,
+              "ship_usage": {
+                "warbird": "PT00:10:00"
+              },
+              "rating_change": 8
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "freq": 200,
+      "is_winner": false,
+      "score": 0,
+      "player_slots": [
+        {
+          "player_stats": [
+            {
+              "player": "charlie three",
+              "play_duration": "PT00:10:00",
+              "lag_outs": 0,
+              "kills": 0,
+              "deaths": 0,
+              "knockouts": 0,
+              "team_kills": 0,
+              "solo_kills": 0,
+              "assists": 0,
+              "forced_reps": 0,
+              "gun_damage_dealt": 0,
+              "bomb_damage_dealt": 0,
+              "team_damage_dealt": 0,
+              "gun_damage_taken": 0,
+              "bomb_damage_taken": 0,
+              "team_damage_taken": 0,
+              "self_damage": 0,
+              "kill_damage": 0,
+              "team_kill_damage": 0,
+              "forced_rep_damage": 0,
+              "bullet_fire_count": 0,
+              "bomb_fire_count": 0,
+              "mine_fire_count": 0,
+              "bullet_hit_count": 0,
+              "bomb_hit_count": 0,
+              "mine_hit_count": 0,
+              "first_out": 0,
+              "wasted_energy": 0,
+              "wasted_repel": 0,
+              "wasted_rocket": 0,
+              "wasted_thor": 0,
+              "wasted_burst": 0,
+              "wasted_decoy": 0,
+              "wasted_portal": 0,
+              "wasted_brick": 0,
+              "ship_usage": {
+                "warbird": "PT00:10:00"
+              },
+              "rating_change": -8
+            }
+          ]
+        },
+        {
+          "player_stats": [
+            {
+              "player": "delta four",
+              "play_duration": "PT00:10:00",
+              "lag_outs": 0,
+              "kills": 0,
+              "deaths": 0,
+              "knockouts": 0,
+              "team_kills": 0,
+              "solo_kills": 0,
+              "assists": 0,
+              "forced_reps": 0,
+              "gun_damage_dealt": 0,
+              "bomb_damage_dealt": 0,
+              "team_damage_dealt": 0,
+              "gun_damage_taken": 0,
+              "bomb_damage_taken": 0,
+              "team_damage_taken": 0,
+              "self_damage": 0,
+              "kill_damage": 0,
+              "team_kill_damage": 0,
+              "forced_rep_damage": 0,
+              "bullet_fire_count": 0,
+              "bomb_fire_count": 0,
+              "mine_fire_count": 0,
+              "bullet_hit_count": 0,
+              "bomb_hit_count": 0,
+              "mine_hit_count": 0,
+              "first_out": 0,
+              "wasted_energy": 0,
+              "wasted_repel": 0,
+              "wasted_rocket": 0,
+              "wasted_thor": 0,
+              "wasted_burst": 0,
+              "wasted_decoy": 0,
+              "wasted_portal": 0,
+              "wasted_brick": 0,
+              "ship_usage": {
+                "warbird": "PT00:10:00"
+              },
+              "rating_change": -12
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "events": []
+}

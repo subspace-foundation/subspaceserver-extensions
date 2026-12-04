@@ -35,3 +35,13 @@ jobs:
           cache-on-failure: true
       - name: Smoke test in a SubspaceServer zone
         run: tests/smoke/zone-smoke.sh
+
+  # The matchmaking stats database (deploy/stats-db): build it from scratch,
+  # save an invented match as the zone login, read the ratings back.
+  stats-db:
+    name: stats-db
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stats DB smoke check
+        run: deploy/stats-db/smoke.sh
