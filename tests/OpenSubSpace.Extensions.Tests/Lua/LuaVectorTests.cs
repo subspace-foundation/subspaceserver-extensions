@@ -34,7 +34,7 @@ public class LuaVectorTests
 
     [Fact]
     public void Every_sandbox_and_server_case_is_here() =>
-        Assert.Equal(150 + 27, All().Count());
+        Assert.Equal(150 + 27 + 6, All().Count());
 
     [Theory]
     [MemberData(nameof(Cases))]

@@ -21,6 +21,7 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 | `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `TileLayerModule` and `ITileLayer` in `TileLayers/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`; `CommandsModule` in `Commands/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
+| `examples/lua/kill-announcer/` | A sample Lua server module: announces kills and streaks, answers `!kills`. |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
 | `tests/smoke/probe/` | `oss-ext-probe`, the smoke test's client, built on oss-client's session layer at the commit in `tests/smoke/pins.env`. |
 | `patches/subspaceserver/` | Changes SubspaceServer needs for the module to receive `0x40` (see below). |
@@ -321,8 +322,8 @@ The behaviour matches oss-server's `voice` module.
 ## Lua server modules
 
 `LuaModule` runs server module scripts (spec pages `lua-sandbox` and `lua-server-api`):
-Lua reacting to players entering and leaving, to pack `DATA`, and allowing or denying
-ship and freq changes, each in its own sandbox. Load it after the extension module:
+Lua reacting to players entering and leaving, to pack `DATA`, to kills and chat, and
+allowing or denying ship and freq changes, each in its own sandbox. Load it after the extension module:
 
 ```xml
 <module type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
@@ -343,7 +344,15 @@ StoreDirectory = data/lua
 A module's files are `lua/<name>/main.lua` and, for `require`, `lua/<name>/scripts/`.
 Its saved data (`store`) is `data/lua/<arena>/<name>.json`. Modules start and stop with
 their arena; when the arena's configuration changes they reload from disk, and a failed
-reload keeps the running version. A sample:
+reload keeps the running version.
+
+The events are `player.enter`, `player.leave`, `ext.data`, `player.kill`, `chat.message`,
+`ship_change.request`, `freq_change.request` and `module.unload`. `player.kill` comes from
+SubspaceServer's kill callback, after the kill is recorded. `chat.message` comes from its
+chat callback, which runs only for messages the server accepted (never for a muted player's
+or a command), and is passed on for public chat and macros (`"public"`), the sender's own
+team (`"team"`) and another frequency (`"freq"`) only: private, remote, channel, moderator
+and the zone's own arena messages never reach a module. A sample:
 
 ```lua
 on('player.enter', function(p)
@@ -352,7 +361,13 @@ end)
 on('ship_change.request', function(p, ship)
   return ship ~= 7 -- no Sharks here
 end)
+on('player.kill', function(killer, killed, bounty)
+  server.arena_message(killer.name .. ' killed ' .. killed.name .. ' (' .. bounty .. ')')
+end)
 ```
+
+`examples/lua/kill-announcer/` is a fuller sample (copy it to `lua/kill-announcer/` and list
+`kill-announcer` in `[Lua] Modules`).
 
 The sandbox gives each call an instruction budget (100,000) and a memory cap (12 MiB);
 a script over either is stopped with an error it cannot catch, and the zone keeps

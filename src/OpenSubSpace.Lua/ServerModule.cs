@@ -68,6 +68,8 @@ public sealed class ServerModule
         ["player.enter"] = false,
         ["player.leave"] = false,
         ["ext.data"] = false,
+        ["player.kill"] = false,
+        ["chat.message"] = false,
         ["ship_change.request"] = true,
         ["freq_change.request"] = true,
         ["module.unload"] = false,
@@ -151,6 +153,27 @@ public sealed class ServerModule
                 allowed = false;
         }
         return allowed;
+    }
+
+    /// <summary>The chat kinds <c>chat.message</c> delivers: messages every player they reach can read.</summary>
+    public static IReadOnlySet<string> DeliveredChatKinds { get; } = new HashSet<string>(StringComparer.Ordinal) { "public", "team", "freq" };
+
+    /// <summary><c>player.kill</c>: the server recorded a kill in the module's arena.</summary>
+    public void Kill(ModulePlayer killer, ModulePlayer killed, int bounty, int flags) =>
+        Notify("player.kill", PlayerValue(killer), PlayerValue(killed), DynValue.NewNumber(bounty), DynValue.NewNumber(flags));
+
+    /// <summary>
+    /// <c>chat.message</c> for a message the server accepted. Only <see cref="DeliveredChatKinds"/>
+    /// are delivered; any other kind (private, remote, channel, command, ...) is dropped here.
+    /// <paramref name="freq"/> is passed for <c>team</c> and <c>freq</c> only. Returns whether it was delivered.
+    /// </summary>
+    public bool Chat(string kind, ModulePlayer from, string text, int? freq)
+    {
+        if (!DeliveredChatKinds.Contains(kind))
+            return false;
+        DynValue f = kind != "public" && freq is int n ? DynValue.NewNumber(n) : DynValue.Nil;
+        Notify("chat.message", PlayerValue(from), DynValue.NewString(kind), DynValue.NewString(LuaBytes.FromText(text)), f);
+        return true;
     }
 
     /// <summary>A player as the table <c>{ pid, name, ship, freq }</c>.</summary>

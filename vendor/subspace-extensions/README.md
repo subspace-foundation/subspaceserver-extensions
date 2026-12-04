@@ -30,5 +30,9 @@ commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.
 `conformance/vectors/commands/` (`spec/commands.md` 0.1.0) was copied unchanged at commit
 `02ab871522209b48fd99d72539fa87f3218051be`.
 
+`conformance/vectors/lua-server-api/game-events.json` (`spec/lua-server-api.md` 0.2.0, the
+`player.kill` and `chat.message` events) was copied unchanged at commit
+`4c19040dfcb8b08d112b41352c2d6f80be323608`.
+
 The test project runs every case in these files. To update them,
 copy the files from a newer commit, change the commit above, and run the tests.
