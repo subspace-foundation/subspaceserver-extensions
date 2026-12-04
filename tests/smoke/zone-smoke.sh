@@ -23,8 +23,11 @@
 #      same settings packet (the arena's SendPositionDelay is unchanged); with
 #      Extensions:PositionRateRecipients = 1, of two granted watchers up close to a
 #      granted sender only the nearer gets its every update, the other about half;
-#  10. the zone is still running and logged no exception;
-#  11. after a restart offering version 1.0.1, the pack is downloaded again.
+#  10. command discovery: a client granted `commands` is sent the commands an ordinary
+#      player may use (?arena, ?help, ?commands), none of the staff's, and `unchanged`
+#      when it asks again with that revision;
+#  11. the zone is still running and logged no exception;
+#  12. after a restart offering version 1.0.1, the pack is downloaded again.
 #
 # Usage: tests/smoke/zone-smoke.sh [work-dir]
 # Needs the .NET 10 SDK, a Rust toolchain (1.88+), git, zip and unzip.
@@ -38,6 +41,7 @@ lua_type="OpenSubSpace.Extensions.Plugin.Lua.LuaModule"
 posext_type="OpenSubSpace.Extensions.Plugin.Positions.PositionsExtModule"
 rate_type="OpenSubSpace.Extensions.Plugin.Positions.PositionRateModule"
 anticheat_type="OpenSubSpace.Extensions.Plugin.AntiCheat.AntiCheatModule"
+commands_type="OpenSubSpace.Extensions.Plugin.Commands.CommandsModule"
 module_dir="bin/modules/OpenSubSpaceExtensions"
 timeout_s=90
 port="${SMOKE_PORT:-47000}"
@@ -75,7 +79,8 @@ lua_entry="	<module type=\"$lua_type\" path=\"$dll\" />"
 posext_entry="	<module type=\"$posext_type\" path=\"$dll\" />"
 rate_entry="	<module type=\"$rate_type\" path=\"$dll\" />"
 anticheat_entry="	<module type=\"$anticheat_type\" path=\"$dll\" />"
-awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v rate="$rate_entry" -v posext="$posext_entry" -v anticheat="$anticheat_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print rate; print posext; print anticheat } { print }' "$config" > "$config.new"
+commands_entry="	<module type=\"$commands_type\" path=\"$dll\" />"
+awk -v entry="$entry" -v voice="$voice_entry" -v lua="$lua_entry" -v rate="$rate_entry" -v posext="$posext_entry" -v anticheat="$anticheat_entry" -v commands="$commands_entry" '/<module [^>]*path="bin\/modules\// { next } /<\/modules>/ { print entry; print voice; print lua; print rate; print posext; print commands; print anticheat } { print }' "$config" > "$config.new"
 mv "$config.new" "$config"
 grep -q "$module_type" "$config"
 grep -q "$voice_type" "$config"
@@ -83,6 +88,7 @@ grep -q "$lua_type" "$config"
 grep -q "$posext_type" "$config"
 grep -q "$rate_type" "$config"
 grep -q "$anticheat_type" "$config"
+grep -q "$commands_type" "$config"
 
 # Anti-cheat on, log-only, in every arena: the honest clients below must never be specced or
 # kicked, and its handlers must log no exception (step 9).
@@ -155,7 +161,7 @@ if ! grep -q "$loaded" "$log"; then
   tail -n 50 "$log" >&2
   exit 1
 fi
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule" "$log"
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule\|CommandsModule" "$log"
 
 failed=0
 run_probe() { # label args...
@@ -290,6 +296,15 @@ if ! grep -a -q "runaway: .*budget" "$log"; then
   failed=1
 fi
 
+# Command discovery: an ordinary player (the stock default group) is listed what it may
+# type, and nothing only staff may.
+run_probe "command discovery: an ordinary player's list, then unchanged" commands --name CmdProbe \
+  --expect arena,help,commands --forbid shutdown,kick,setcm
+if ! grep -a -q "Command discovery on" "$log"; then
+  echo "FAILED: the zone did not turn command discovery on" >&2
+  failed=1
+fi
+
 step "zone health"
 if ! kill -0 "$pid" 2>/dev/null; then
   echo "FAILED: the zone is not running" >&2
@@ -300,7 +315,7 @@ if grep -a -n "Exception" "$log"; then
   failed=1
 fi
 echo "--- extension log lines"
-grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule" "$log" || true
+grep -a "ExtensionModule\|VoiceModule\|LuaModule\|PositionsExtModule\|PositionRateModule\|AntiCheatModule\|CommandsModule" "$log" || true
 
 # A new version of the pack: the zone restarts offering 1.0.1, and a client whose cache
 # holds 1.0.0 downloads it again.

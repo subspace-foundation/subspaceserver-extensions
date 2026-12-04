@@ -18,7 +18,7 @@ positions as `POS_EXT` to clients granted `positions_ext`.
 |---|---|
 | `src/OpenSubSpace.Extensions/` | The extension frame, Voice Menu, `POS_EXT` and `TILE_LAYER` codecs. No SubspaceServer dependency. |
 | `src/OpenSubSpace.Lua/` | The Lua sandbox and server module API on MoonSharp. No SubspaceServer dependency. |
-| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `TileLayerModule` and `ITileLayer` in `TileLayers/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`. |
+| `src/OpenSubSpace.Extensions.Plugin/` | The SubspaceServer plugin: `ExtensionModule`, the `IExtensions` interface, and the `[Packs]` and handshake rules in `Packs/`; `VoiceModule` and its rules in `Voice/`; `LuaModule` in `Lua/`; `PositionsExtModule` and `PositionRateModule` in `Positions/`; `TileLayerModule` and `ITileLayer` in `TileLayers/`; `ViewCapModule` and its rules in `ViewCap/`; `AntiCheatModule` and its rules in `AntiCheat/`; `CommandsModule` in `Commands/`. |
 | `tests/OpenSubSpace.Extensions.Tests/` | Conformance vectors against the codec and the `[Packs]` parser; the handshake and entry rules; the module loaded through SubspaceServer's module manager, driven frame by frame. |
 | `tests/smoke/zone-smoke.sh` | Boots a SubspaceServer zone with the plugin and one pack and drives it with real clients (see below). |
 | `tests/smoke/lua/` | The smoke test's module scripts: a sample greeting and a runaway module. |
@@ -56,7 +56,7 @@ and add it to `conf/Modules.config`, after the network module:
 ```
 
 The other modules (`Voice.VoiceModule`, `Lua.LuaModule`, `Positions.PositionRateModule`,
-`Positions.PositionsExtModule`, `TileLayers.TileLayerModule`, `AntiCheat.AntiCheatModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
+`Positions.PositionsExtModule`, `TileLayers.TileLayerModule`, `AntiCheat.AntiCheatModule`, `Commands.CommandsModule`, each under `OpenSubSpace.Extensions.Plugin`) go after it, from
 the same DLL. The anti-cheat module doesn't need the extension module.
 
 ## Packs
@@ -98,6 +98,8 @@ ext.SendData(player, "example.voice-menu", bytes);
 bool has = ext.HasPack(player, "example.voice-menu");
 Capabilities granted = ext.Granted(player);          // what its CAPS_ACK granted
 ext.SendControl(player, body, NetSendFlags.Reliable); // a control frame (pack_idx 0xFFFF)
+ext.SendControlLarge(player, body);                   // as a datagram, or a sized transfer if too big
+ext.AddControlHandler(ExtMsg.CmdListReq, (player, body) => { /* ... */ }); // control frames from clients
 ```
 
 `DATA` frames are routed by the pack index the client was given for that pack.
@@ -195,6 +197,36 @@ checksum are untouched. Clients that never send `CAPS`, and those not granted `t
 are never sent the message and see no overlay; nothing treats them as cheating. A module that
 simulates movement for granted clients uses `ITileLayer.Effective`. Load it after the
 extension module.
+
+## Command discovery (commands)
+
+`CommandsModule` is the server side of the spec page `commands` (0.1.0). A client granted
+`commands` (capability `0x09`) asks with `CMD_LIST_REQ` and is sent a `CMD_LIST` of the
+commands its player may use now, by datagram or, when too big, by sized transfer:
+
+- A command is listed when the player has `cmd_<name>` (typed in public chat: targets
+  `none` and `arena`) or `privcmd_<name>` (sent to a player or a team: `player`, `team`),
+  the capabilities SubspaceServer's command manager checks when the command is typed.
+  Arena-only commands are listed in their arena only.
+- `targets` are those its `[CommandHelp]` declares, cut to the ways the player may use it;
+  a command with no target information is listed for public chat only.
+- `args` is `[CommandHelp].Args`; `summary` the first line of its description and `help`
+  the whole description (empty when it says no more). `category` is the module (the
+  handler's class). Text the page can't carry is cleaned, names it can't are left out, and
+  a list too big for one body loses its longest help texts first.
+- Asking again with the revision held gets `unchanged`. Players who have asked are checked
+  once a second: when their arena, group or the registered commands changed and so did the
+  list, its revision goes up and `CMD_LIST_CHANGED` is sent (at most once a second).
+
+`ICommandManager` has no way to list commands, so the module reads the command manager's
+own table, under its own lock, by reflection, checked once at load. If the zone's command
+manager isn't one it knows, it logs `Command discovery off` and `commands` is not granted;
+the zone runs as before. `Extensions:Commands = 0` also turns the grant off. Load it after
+the extension module:
+
+```xml
+<module type="OpenSubSpace.Extensions.Plugin.Commands.CommandsModule" path="bin/modules/OpenSubSpaceExtensions/OpenSubSpace.Extensions.Plugin.dll" />
+```
 
 ## Anti-cheat
 
@@ -408,7 +440,9 @@ until SubspaceServer handles these types itself.
 8. Lua: a client entering the `lua` arena is greeted by the sample module, beside a
    runaway module the budget stops; a second visitor is counted from the module's
    saved data;
-9. the zone is still running and logged no exception, with the anti-cheat module checking
+9. command discovery: a client granted `commands` gets the commands an ordinary player may
+   use and none of the staff's, and `unchanged` when it asks again with that revision;
+10. the zone is still running and logged no exception, with the anti-cheat module checking
    every arena (log-only).
 
 ## Licence

@@ -5,6 +5,7 @@
 //! oss-ext-probe <mode> --server HOST:PORT --name NAME [--arena NAME] [--cache DIR] [--timeout SECS]
 //!               [--listen SECS] [--wait-players N] [--expect TEXT]
 //!               [--expect-position-rate N] [--settings-out FILE] [--at X,Y] [--from NAME]
+//!               [--forbid NAMES]
 //! ```
 //!
 //! Modes, each exiting 0 when its check holds and 1 otherwise:
@@ -42,6 +43,13 @@
 //!   the player named `--from` while it stays `--listen` seconds; print
 //!   `probe: heard N update(s) from NAME` and expect at least one.
 //!
+//! - `commands`: connect unencrypted as a classic session, write a `CAPS`
+//!   offering `commands` (0x09) and a `CMD_LIST_REQ` onto the connection, and
+//!   read the `CMD_LIST` from the raw stream (a datagram, or a sized
+//!   transfer). Expect every name in `--expect` (comma-separated) and none in
+//!   `--forbid`, then ask again with the revision held and expect `unchanged`.
+//!   (oss-session has no command discovery yet, so the frames are read here.)
+//!
 //! In every mode, `--settings-out` writes the SHA-256 of the settings packet the
 //! zone sent to FILE once playing, and `--expect-position-rate N` fails the run
 //! unless `CAPS_ACK` granted `position_rate` with a delay of N ticks (0: not
@@ -72,6 +80,7 @@ struct Options {
     settings_out: Option<std::path::PathBuf>,
     at: (i16, i16),
     from: Option<String>,
+    forbid: Option<String>,
 }
 
 const VOICE_PACK: &str = "example.voice-menu";
@@ -89,7 +98,7 @@ fn parse() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send, voice-classic, greet, rate-send or rate-watch")?;
+        .ok_or("mode needed: caps, classic, refused, malformed, held, voice-listen, voice-send, voice-classic, greet, rate-send, rate-watch or commands")?;
     let mut o = Options {
         mode,
         server: String::new(),
@@ -105,6 +114,7 @@ fn parse() -> Result<Options, String> {
         settings_out: None,
         at: (8192, 8192),
         from: None,
+        forbid: None,
     };
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -139,6 +149,7 @@ fn parse() -> Result<Options, String> {
                 o.at = parsed.ok_or(format!("--at: expected X,Y, got {v}"))?;
             }
             "--from" => o.from = Some(value()?),
+            "--forbid" => o.forbid = Some(value()?),
             "--wait-players" => {
                 o.wait_players = value()?
                     .parse()
@@ -156,7 +167,104 @@ fn parse() -> Result<Options, String> {
     if o.mode == "rate-watch" && o.from.is_none() {
         return Err("rate-watch needs --from".into());
     }
+    if o.mode == "commands" && o.expect.is_none() {
+        return Err("commands needs --expect".into());
+    }
     Ok(o)
+}
+
+/// The server's reliable packets, by sequence number, as read off an
+/// unencrypted connection; and the extension frames found in them so far.
+#[derive(Default)]
+struct RawStream {
+    reliable: std::collections::BTreeMap<u32, Vec<u8>>,
+    next: u32,
+    sized: Vec<u8>,
+    frames: Vec<Vec<u8>>,
+}
+
+impl RawStream {
+    /// Takes one datagram from the server.
+    fn datagram(&mut self, d: &[u8]) {
+        match d {
+            [0x00, 0x03, a, b, c, e, rest @ ..] => {
+                let seq = u32::from_le_bytes([*a, *b, *c, *e]);
+                if seq >= self.next {
+                    self.reliable.entry(seq).or_insert_with(|| rest.to_vec());
+                }
+                while let Some(p) = self.reliable.remove(&self.next) {
+                    self.next += 1;
+                    self.packet(&p);
+                }
+            }
+            [0x00, 0x0e, rest @ ..] => {
+                let mut r = rest;
+                while let [len, tail @ ..] = r {
+                    let n = (*len as usize).min(tail.len());
+                    self.datagram(&tail[..n]);
+                    r = &tail[n..];
+                }
+            }
+            _ => self.packet(d),
+        }
+    }
+
+    /// One packet, in order (unreliable, or reliable in sequence).
+    fn packet(&mut self, p: &[u8]) {
+        match p {
+            [0x00, 0x0e, ..] | [0x00, 0x03, ..] => self.datagram(p),
+            [0x00, 0x0a, a, b, c, e, chunk @ ..] => {
+                let total = u32::from_le_bytes([*a, *b, *c, *e]) as usize;
+                self.sized.extend_from_slice(chunk);
+                if self.sized.len() >= total {
+                    let whole = std::mem::take(&mut self.sized);
+                    if whole.first() == Some(&0x40) {
+                        self.frames.push(whole);
+                    }
+                }
+            }
+            [0x40, ..] => self.frames.push(p.to_vec()),
+            _ => {}
+        }
+    }
+}
+
+/// A control frame written straight onto an unencrypted connection.
+fn control_frame(msg: u8, body: &[u8]) -> Vec<u8> {
+    let mut f = vec![0x40, 0x01, msg, 0x00, 0xff, 0xff];
+    f.extend_from_slice(&(body.len() as u16).to_le_bytes());
+    f.extend_from_slice(body);
+    f
+}
+
+/// A `CMD_LIST` frame's revision, `unchanged` flag and command names.
+fn cmd_list(frame: &[u8]) -> Option<(u32, bool, Vec<String>)> {
+    if frame.len() < 4 || frame[0] != 0x40 || frame[1] != 0x01 || frame[2] != 0x15 {
+        return None;
+    }
+    let long = frame[3] & 0x01 != 0;
+    let body = if long {
+        frame.get(10..)?
+    } else {
+        frame.get(8..)?
+    };
+    let revision = u32::from_le_bytes(body.get(0..4)?.try_into().ok()?);
+    let unchanged = body.get(4)? & 0x01 != 0;
+    let count = u16::from_le_bytes(body.get(5..7)?.try_into().ok()?) as usize;
+    let mut r = body.get(7..)?;
+    let mut names = Vec::new();
+    for _ in 0..count {
+        let n = *r.first()? as usize;
+        names.push(String::from_utf8(r.get(1..1 + n)?.to_vec()).ok()?);
+        r = r.get(1 + n + 1..)?; // name, targets
+        for _ in 0..3 {
+            let n = *r.first()? as usize; // category, args, summary
+            r = r.get(1 + n..)?;
+        }
+        let n = u16::from_le_bytes(r.get(0..2)?.try_into().ok()?) as usize; // help
+        r = r.get(2 + n..)?;
+    }
+    Some((revision, unchanged, names))
 }
 
 /// Malformed extension frames, as a misbehaving client might send them.
@@ -200,7 +308,11 @@ fn run(o: &Options) -> bool {
         o.mode.as_str(),
         "caps" | "voice-listen" | "voice-send" | "rate-send" | "rate-watch"
     );
-    let unencrypted = matches!(o.mode.as_str(), "malformed" | "held" | "voice-send");
+    let unencrypted = matches!(
+        o.mode.as_str(),
+        "malformed" | "held" | "voice-send" | "commands"
+    );
+    let raw_cmds = o.mode == "commands";
     let temp_cache = o.cache.is_none();
     let cache_dir = o.cache.clone().unwrap_or_else(|| {
         std::env::temp_dir().join(format!("oss-ext-probe-{}-{}", o.name, std::process::id()))
@@ -236,15 +348,16 @@ fn run(o: &Options) -> bool {
         }
         None => None,
     };
-    let held = o.mode == "held";
+    // `held` and `commands` write their own CAPS onto a classic session.
+    let raw_caps = o.mode == "held" || raw_cmds;
 
     let cfg = SessionConfig {
         name: o.name.clone(),
         password: "probe".into(),
         // `held` logs in to the public arena and changes to `--arena` after its CAPS.
-        arena: if held { None } else { o.arena.clone() },
+        arena: if raw_caps { None } else { o.arena.clone() },
         new_user: true,
-        extensions: if (caps || unencrypted) && !held {
+        extensions: if (caps || unencrypted) && !raw_caps {
             SessionConfig::default().extensions
         } else {
             None
@@ -305,12 +418,20 @@ fn run(o: &Options) -> bool {
     let mut expected_seen = false;
     let mut in_ship = false;
     let mut heard = 0usize;
+    let mut raw = RawStream::default();
+    let mut lists: Vec<(u32, bool, Vec<String>)> = Vec::new();
+    let mut req_sent = 0usize;
 
     while start.elapsed() < o.timeout && session.state() != State::Closed {
         session.set_local_endpoint(server_ip, bound_port);
         loop {
             match socket.recv(&mut buf) {
-                Ok(n) => session.handle_datagram(now(), &buf[..n]),
+                Ok(n) => {
+                    if raw_cmds {
+                        raw.datagram(&buf[..n]);
+                    }
+                    session.handle_datagram(now(), &buf[..n])
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => break,
                 Err(e) => {
@@ -535,6 +656,66 @@ fn run(o: &Options) -> bool {
                             arena_asked_at = Some(Instant::now());
                         }
                         _ => {}
+                    }
+                }
+            }
+            "commands" => {
+                if playing_at.is_some() && caps_sent_at.is_none() {
+                    // CAPS offering only `commands`: ep 1, api 1, one cap (0x09, no value), no packs.
+                    let _ = socket.send(&control_frame(0x01, &[1, 1, 1, 0x09, 0, 0]));
+                    println!("probe: sent CAPS offering commands");
+                    caps_sent_at = Some(Instant::now());
+                }
+                for f in raw.frames.drain(..) {
+                    if let Some(list) = cmd_list(&f) {
+                        println!(
+                            "probe: CMD_LIST revision {}, unchanged {}, {} command(s): {}",
+                            list.0,
+                            list.1,
+                            list.2.len(),
+                            list.2.join(" ")
+                        );
+                        lists.push(list);
+                    }
+                }
+                let held_rev = lists.first().map_or(0, |l| l.0);
+                if req_sent < 2
+                    && req_sent == lists.len()
+                    && caps_sent_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+                {
+                    let _ = socket.send(&control_frame(0x14, &held_rev.to_le_bytes()));
+                    println!("probe: sent CMD_LIST_REQ {held_rev}");
+                    req_sent += 1;
+                }
+                if lists.len() == 2 {
+                    let names = &lists[0].2;
+                    let list = |s: &Option<String>| -> Vec<String> {
+                        s.iter()
+                            .flat_map(|s| s.split(','))
+                            .map(|n| n.trim().to_string())
+                            .filter(|n| !n.is_empty())
+                            .collect()
+                    };
+                    let missing: Vec<String> = list(&o.expect)
+                        .into_iter()
+                        .filter(|n| !names.contains(n))
+                        .collect();
+                    let forbidden: Vec<String> = list(&o.forbid)
+                        .into_iter()
+                        .filter(|n| names.contains(n))
+                        .collect();
+                    let again = &lists[1];
+                    let unchanged = again.1 && again.0 == lists[0].0 && again.2.is_empty();
+                    println!(
+                        "probe: missing {missing:?}, forbidden but listed {forbidden:?}, second answer unchanged {unchanged}"
+                    );
+                    ok = !lists[0].1
+                        && lists[0].0 != 0
+                        && missing.is_empty()
+                        && forbidden.is_empty()
+                        && unchanged;
+                    if !ok {
+                        break;
                     }
                 }
             }

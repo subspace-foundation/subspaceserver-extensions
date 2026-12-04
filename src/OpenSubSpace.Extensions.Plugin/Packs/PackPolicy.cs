@@ -184,13 +184,14 @@ public static class PackPolicy
     /// <param name="positionDelay">The zone's shortest position delay in ticks (<c>Extensions:PositionDelay</c>); 0 grants <c>position_rate</c> to nobody.</param>
     /// <param name="tileLayer">Whether this zone grants <c>tile_layer</c> (<c>Extensions:TileLayer</c>).</param>
     /// <returns>The <c>CAPS_ACK</c> frame, or <c>null</c> if none can be built.</returns>
-    public static byte[]? AnswerCaps(ReadOnlySpan<byte> capsFrame, CapsBody caps, IReadOnlyList<ZonePack> catalog, Action<string> warn, out ExtensionSession? session, bool positionsExt = false, int positionDelay = 0, bool tileLayer = false)
+    public static byte[]? AnswerCaps(ReadOnlySpan<byte> capsFrame, CapsBody caps, IReadOnlyList<ZonePack> catalog, Action<string> warn, out ExtensionSession? session, bool positionsExt = false, int positionDelay = 0, bool tileLayer = false, bool commands = false)
     {
         var granted = new Capabilities
         {
             PositionsExt = positionsExt && caps.Caps.PositionsExt,
             PositionRate = GrantPositionDelay(caps.Caps.PositionRate, positionDelay),
             TileLayer = tileLayer && caps.Caps.TileLayer,
+            Commands = commands && caps.Caps.Commands,
         };
         session = null;
         // Required first (stable), so they survive if the list has to be cut.

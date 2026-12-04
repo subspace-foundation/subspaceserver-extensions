@@ -14,6 +14,15 @@ public enum ExtMsg : byte
 
     /// <summary>Extended positions (spec page <c>positions-ext</c>); the body is <see cref="PosExt"/>.</summary>
     PosExt = 0x13,
+
+    /// <summary>Command discovery (spec page <c>commands</c>): the client asks for the list.</summary>
+    CmdListReq = 0x14,
+
+    /// <summary>Command discovery: the server's list (<see cref="CmdListBody"/>).</summary>
+    CmdList = 0x15,
+
+    /// <summary>Command discovery: the list has a new revision.</summary>
+    CmdListChanged = 0x16,
 }
 
 /// <summary>How a frame travels: as one game datagram, or inside a sized transfer.</summary>
@@ -68,6 +77,9 @@ public sealed record Capabilities
     /// </summary>
     public byte? PositionRate { get; init; }
 
+    /// <summary><c>commands</c>: command discovery (spec page <c>commands</c>).</summary>
+    public bool Commands { get; init; }
+
     public static Capabilities None { get; } = new();
 }
 
@@ -82,6 +94,7 @@ public static class CapId
     public const byte Transport = 0x06;
     public const byte LoginToken = 0x07;
     public const byte PositionRate = 0x08;
+    public const byte Commands = 0x09;
 
     /// <summary>The smallest <c>position_rate</c> delay, in ticks.</summary>
     public const byte PositionRateMin = 1;
