@@ -133,6 +133,7 @@ public static class ExtCodec
             || (g.TileLayer && !o.TileLayer)
             || (g.ShipVisual && !o.ShipVisual)
             || (g.LoginToken && !o.LoginToken)
+            || (g.Commands && !o.Commands)
             || !ListGranted(o.Compress, g.Compress)
             || !ListGranted(o.Transport, g.Transport)
             || (g.MaxDatagram is ushort granted && (o.MaxDatagram is not ushort offered || granted > offered))
@@ -224,6 +225,8 @@ public static class ExtCodec
                     throw Fail(ExtErrorCode.Malformed);
                 return new ShipVisualBody(pid, radius, kind, sprite, sheetPack);
             }
+            case ExtMsg.CmdListReq or ExtMsg.CmdList or ExtMsg.CmdListChanged:
+                return CommandList.Decode(msg, payload);
             default:
                 throw Fail(ExtErrorCode.UnknownMsg);
         }
@@ -244,7 +247,7 @@ public static class ExtCodec
 
             switch (id)
             {
-                case CapId.PositionsExt or CapId.TileLayer or CapId.ShipVisual or CapId.LoginToken:
+                case CapId.PositionsExt or CapId.TileLayer or CapId.ShipVisual or CapId.LoginToken or CapId.Commands:
                     if (valueLen != 0)
                         throw Fail(ExtErrorCode.Malformed);
                     caps = id switch
@@ -252,6 +255,7 @@ public static class ExtCodec
                         CapId.PositionsExt => caps with { PositionsExt = true },
                         CapId.TileLayer => caps with { TileLayer = true },
                         CapId.ShipVisual => caps with { ShipVisual = true },
+                        CapId.Commands => caps with { Commands = true },
                         _ => caps with { LoginToken = true },
                     };
                     break;
@@ -389,6 +393,9 @@ public static class ExtCodec
                     w.U16(sheetPack);
                 }
                 break;
+            case CmdListReqBody or CmdListBody or CmdListChangedBody:
+                w.Bytes(CommandList.Encode(body));
+                break;
             default:
                 throw new ArgumentException($"unknown body type {body.GetType().Name}", nameof(body));
         }
@@ -416,6 +423,7 @@ public static class ExtCodec
                 throw Fail(ExtErrorCode.Malformed);
             entries.Add((CapId.PositionRate, [delay]));
         }
+        if (caps.Commands) entries.Add((CapId.Commands, []));
 
         w.U8((byte)entries.Count);
         foreach ((byte id, byte[] value) in entries)

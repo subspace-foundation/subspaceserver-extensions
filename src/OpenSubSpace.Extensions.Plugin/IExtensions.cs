@@ -8,6 +8,11 @@ namespace OpenSubSpace.Extensions.Plugin;
 /// <param name="payload">The payload, whose layout the pack defines.</param>
 public delegate void ExtensionDataHandler(Player player, ReadOnlySpan<byte> payload);
 
+/// <summary>A control message (<c>pack_idx</c> <c>0xFFFF</c>) from a client that completed the handshake.</summary>
+/// <param name="player">The sender.</param>
+/// <param name="body">The decoded body.</param>
+public delegate void ExtensionControlHandler(Player player, ExtBody body);
+
 /// <summary>
 /// For modules that implement a pack's server side: receive the pack's <c>DATA</c> and
 /// send it, without knowing about <c>pack_idx</c>.
@@ -41,4 +46,23 @@ public interface IExtensions : IComponentInterface
     /// the body is <c>DATA</c>, or the frame doesn't fit the datagram frame limit.
     /// </summary>
     bool SendControl(Player player, ExtBody body, NetSendFlags flags);
+
+    /// <summary>
+    /// Calls <paramref name="handler"/> for each control message of type <paramref name="msg"/>
+    /// from a client that completed the handshake. Messages the extension module handles
+    /// itself (<c>CAPS</c>, <c>PACK_WANT</c>) never reach it. A module that handles a message a
+    /// capability needs registers before clients connect: the capability is granted only while
+    /// a handler is registered (<c>commands</c> needs <see cref="ExtMsg.CmdListReq"/>).
+    /// </summary>
+    void AddControlHandler(ExtMsg msg, ExtensionControlHandler handler);
+
+    void RemoveControlHandler(ExtMsg msg, ExtensionControlHandler handler);
+
+    /// <summary>
+    /// Sends <paramref name="body"/> as a control frame, reliably: in one datagram when it fits
+    /// the datagram frame limit, otherwise in a sized transfer. Returns <c>false</c>, sending
+    /// nothing, if the player has no extension session, the body is <c>DATA</c> or can't be
+    /// encoded, or the transfer can't be queued.
+    /// </summary>
+    bool SendControlLarge(Player player, ExtBody body);
 }

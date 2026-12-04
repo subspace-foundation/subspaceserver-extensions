@@ -64,10 +64,12 @@ public sealed class ExtensionModule(
 
     // Read on the network thread, changed by other modules on theirs.
     private readonly ConcurrentDictionary<string, ExtensionDataHandler?> _dataHandlers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<ExtMsg, ExtensionControlHandler?> _controlHandlers = new();
     private List<ZonePack> _catalog = [];
     private bool _grantPositionsExt;
     private int _positionDelay;
     private bool _grantTileLayer;
+    private bool _grantCommands;
 
     private PlayerDataKey<PlayerExt> _pdKey;
     private ArenaDataKey<ArenaExt> _adKey;
@@ -85,6 +87,7 @@ public sealed class ExtensionModule(
         _grantPositionsExt = _config.GetInt(_config.Global, "Extensions", "PositionsExt", 1) != 0;
         _positionDelay = _config.GetInt(_config.Global, "Extensions", "PositionDelay", PackPolicy.DefaultPositionDelay);
         _grantTileLayer = _config.GetInt(_config.Global, "Extensions", "TileLayer", 1) != 0;
+        _grantCommands = _config.GetInt(_config.Global, "Extensions", "Commands", 1) != 0;
 
         ArenaActionCallback.Register(broker, Callback_ArenaAction);
         _network.AddPacket(ExtensionPacketType, Packet_Extension);
@@ -107,6 +110,7 @@ public sealed class ExtensionModule(
         _playerData.FreePlayerData(ref _pdKey);
         _catalog = [];
         _dataHandlers.Clear();
+        _controlHandlers.Clear();
         return true;
     }
 
@@ -287,8 +291,18 @@ public sealed class ExtensionModule(
             case DataBody d:
                 OnData(player, pd.Session, frame.PackIdx, d.Data);
                 break;
+            case CmdListReqBody when !pd.Session.Granted.Commands:
+                // Ignored from a client that wasn't granted commands.
+                break;
             default:
-                // Server-to-client messages sent the wrong way are ignored.
+                // Control messages another module handles; anything else (server-to-client
+                // messages sent the wrong way) is ignored.
+                if (frame.PackIdx == ExtCodec.ControlIdx
+                    && _controlHandlers.TryGetValue(frame.Msg, out ExtensionControlHandler? handler)
+                    && handler is not null)
+                {
+                    handler(player, frame.Body);
+                }
                 break;
         }
     }
@@ -302,7 +316,8 @@ public sealed class ExtensionModule(
         ExtensionSession? session;
         try
         {
-            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session, _grantPositionsExt, _positionDelay, _grantTileLayer);
+            ack = PackPolicy.AnswerCaps(capsFrame, caps, _catalog, w => _log.LogM(LogLevel.Warn, Name, w), out session, _grantPositionsExt, _positionDelay, _grantTileLayer,
+                commands: _grantCommands && HasControlHandler(ExtMsg.CmdListReq));
         }
         catch (ExtFrameException ex)
         {
@@ -326,6 +341,7 @@ public sealed class ExtensionModule(
             + (session.Granted.PositionsExt ? ", positions_ext granted" : "")
             + (session.Granted.PositionRate is byte delay ? $", position_rate {delay} granted" : "")
             + (session.Granted.TileLayer ? ", tile_layer granted" : "")
+            + (session.Granted.Commands ? ", commands granted" : "")
             + ".");
     }
 
@@ -429,6 +445,72 @@ public sealed class ExtensionModule(
         }
 
         _network.SendToOne(player, frame, flags);
+        return true;
+    }
+
+    void IExtensions.AddControlHandler(ExtMsg msg, ExtensionControlHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        _controlHandlers.AddOrUpdate(msg, handler, (_, d) => d + handler);
+    }
+
+    void IExtensions.RemoveControlHandler(ExtMsg msg, ExtensionControlHandler handler)
+    {
+        _controlHandlers.AddOrUpdate(msg, (ExtensionControlHandler?)null, (_, d) => d - handler);
+    }
+
+    private bool HasControlHandler(ExtMsg msg) => _controlHandlers.TryGetValue(msg, out ExtensionControlHandler? h) && h is not null;
+
+    bool IExtensions.SendControlLarge(Player player, ExtBody body)
+    {
+        if (SessionOf(player) is null || body.Msg == ExtMsg.Data)
+            return false;
+
+        byte[] frame;
+        try
+        {
+            frame = ExtCodec.Encode(new ExtFrame(ExtCodec.ControlIdx, Long: false, body), FrameVia.Datagram);
+        }
+        catch (ExtFrameException ex) when (ex.Code == ExtErrorCode.Oversize)
+        {
+            try
+            {
+                // Too big for a datagram: the same frame in a sized transfer, long if the body
+                // needs more than a u16 length.
+                frame = ExtCodec.Encode(new ExtFrame(ExtCodec.ControlIdx, Long: false, body), FrameVia.Sized);
+            }
+            catch (ExtFrameException ex2) when (ex2.Code == ExtErrorCode.Oversize)
+            {
+                try
+                {
+                    frame = ExtCodec.Encode(new ExtFrame(ExtCodec.ControlIdx, Long: true, body), FrameVia.Sized);
+                }
+                catch (ExtFrameException ex3)
+                {
+                    _log.LogP(LogLevel.Warn, Name, player, $"{body.Msg} can't be sent: {ex3.Code}.");
+                    return false;
+                }
+            }
+            catch (ExtFrameException ex2)
+            {
+                _log.LogP(LogLevel.Warn, Name, player, $"{body.Msg} can't be sent: {ex2.Code}.");
+                return false;
+            }
+
+            if (!_network.SendSized(player, frame.Length, CopyBlob, frame))
+            {
+                _log.LogP(LogLevel.Warn, Name, player, $"{body.Msg} ({frame.Length} bytes) couldn't be queued for sending.");
+                return false;
+            }
+            return true;
+        }
+        catch (ExtFrameException ex)
+        {
+            _log.LogP(LogLevel.Warn, Name, player, $"{body.Msg} can't be sent: {ex.Code}.");
+            return false;
+        }
+
+        _network.SendToOne(player, frame, NetSendFlags.Reliable);
         return true;
     }
 
