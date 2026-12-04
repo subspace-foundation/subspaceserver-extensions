@@ -41,8 +41,7 @@ public static class ScriptRunner
                 JsonNode? host = input["host"];
                 var store = new MemoryModuleStore(
                     (host?["store"] as JsonObject)?.Select(kv => KeyValuePair.Create(LuaBytes.FromText(kv.Key), LuaBytes.FromText((string)kv.Value!))));
-                var players = ((host?["players"] as JsonArray) ?? []).Select(p => new ModulePlayer(
-                    (int)p!["pid"]!, (string)p["name"]!, (int)p["ship"]!, (int)p["freq"]!)).ToList();
+                var players = ((host?["players"] as JsonArray) ?? []).Select(p => Player(p!)).ToList();
                 module = new ServerModule(sandbox, new RecordingHost(sandbox, players), store);
                 break;
             default:
@@ -84,6 +83,13 @@ public static class ScriptRunner
                     ? LuaOutcome.Ok([DynValue.NewBoolean(module.Ask(name, args))])
                     : Notify(module, name, args);
             }
+            else if (step["game"] is JsonNode game)
+            {
+                if (module is null)
+                    throw new InvalidDataException("game steps need the server profile");
+                Game(module, (string)game!, step["data"]!);
+                outcome = LuaOutcome.Empty;
+            }
             else
             {
                 throw new InvalidDataException($"unknown step {step.ToJsonString()}");
@@ -93,6 +99,24 @@ public static class ScriptRunner
 
         return new JsonObject { ["load"] = load, ["steps"] = steps };
     }
+
+    /// <summary>A game event as the server's game code sees it; the module applies the delivery rules.</summary>
+    private static void Game(ServerModule module, string kind, JsonNode data)
+    {
+        switch (kind)
+        {
+            case "kill":
+                module.Kill(Player(data["killer"]!), Player(data["killed"]!), (int)data["bounty"]!, (int)data["flags"]!);
+                break;
+            case "chat":
+                module.Chat((string)data["kind"]!, Player(data["from"]!), (string)data["text"]!, (int?)data["freq"]);
+                break;
+            default:
+                throw new InvalidDataException($"unknown game event {kind}");
+        }
+    }
+
+    private static ModulePlayer Player(JsonNode p) => new((int)p["pid"]!, (string)p["name"]!, (int)p["ship"]!, (int)p["freq"]!);
 
     private static LuaOutcome Notify(ServerModule module, string name, DynValue[] args)
     {

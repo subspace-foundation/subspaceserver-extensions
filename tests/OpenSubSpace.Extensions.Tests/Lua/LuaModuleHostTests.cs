@@ -223,6 +223,64 @@ public sealed class LuaModuleHostTests : IDisposable
         Assert.Equal(expected, actual);
     }
 
+    [Fact]
+    public void KillAndChatEventsReachHandlers()
+    {
+        WriteMain("""
+            on('player.kill', function(k, d, bounty, flags) server.arena_message(k.name .. '>' .. d.name .. ' ' .. bounty .. ' ' .. flags) end)
+            on('chat.message', function(p, kind, text, freq) server.arena_message(kind .. ' ' .. p.name .. ' ' .. tostring(freq) .. ' ' .. text) end)
+            """);
+        LuaModuleHost host = NewHost();
+        Assert.True(host.Start());
+        host.Kill(Alice, Bob, 40, 2);
+        host.Chat("public", Alice, "hi", 3); // public carries no freq
+        host.Chat("team", Alice, "on me", 0);
+        host.Chat("freq", Alice, "gg", 1);
+        host.Chat("private", Alice, "psst", null);
+        host.Chat("command", Alice, "?help", null);
+        Assert.Equal(["Alice>Bob 40 2", "public Alice nil hi", "team Alice 0 on me", "freq Alice 1 gg"], _zone.ArenaMessages);
+    }
+
+    [Theory]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Pub, "public")]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.PubMacro, "public")]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Freq, "team")]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.EnemyFreq, "freq")]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Private, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.RemotePrivate, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Arena, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Chat, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.ModChat, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.Command, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.BillerCommand, null)]
+    [InlineData(SS.Core.ComponentInterfaces.ChatMessageType.SysopWarning, null)]
+    public void ChatTypesMapToSpecKinds(SS.Core.ComponentInterfaces.ChatMessageType type, string? kind) =>
+        Assert.Equal(kind, LuaModule.ChatKind(type));
+
+    [Fact]
+    public void KillAnnouncerExample()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "examples", "lua", "kill-announcer");
+        var host = new LuaModuleHost("kill-announcer", null, dir, _zone, new MemoryModuleStore());
+        Assert.True(host.Start());
+        for (int i = 0; i < 3; i++)
+            host.Kill(Alice, Bob, 10 + i, i == 0 ? 1 : 0);
+        host.Kill(Bob, Bob, 0, 0);
+        host.Chat("public", Alice, "!kills", null);
+        host.Chat("private", Alice, "!kills", null); // never delivered
+        Assert.Equal(
+            [
+                "Alice killed Bob (10) and took 1 flag",
+                "Alice killed Bob (11)",
+                "Alice killed Bob (12)",
+                "Alice is on a 3-kill streak!",
+                "Bob self-destructed",
+            ],
+            _zone.ArenaMessages);
+        Assert.Equal([(1, "Kills this session: 3")], _zone.Messages);
+        Assert.DoesNotContain(_zone.Logs, l => l.Warning);
+    }
+
     private sealed class FakeZone : IModuleZone
     {
         public readonly List<ModulePlayer> Players = [];

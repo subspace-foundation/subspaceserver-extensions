@@ -28,6 +28,8 @@
           LinkBase="vectors" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/subspace-extensions/conformance/fixtures/**/*"
           LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../examples/lua/**/*"
+          LinkBase="examples/lua" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

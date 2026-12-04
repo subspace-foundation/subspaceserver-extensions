@@ -4,11 +4,12 @@ using SS.Core;
 using SS.Core.ComponentAdvisors;
 using SS.Core.ComponentCallbacks;
 using SS.Core.ComponentInterfaces;
+using SS.Packets.Game;
 
 namespace OpenSubSpace.Extensions.Plugin.Lua;
 
 /// <summary>
-/// Server module scripts (spec page <c>lua-server-api</c>, 0.1.0 draft) in SubspaceServer:
+/// Server module scripts (spec page <c>lua-server-api</c>, 0.2.0 draft) in SubspaceServer:
 /// each arena runs the modules its configuration lists, each in its own Lua sandbox.
 /// </summary>
 /// <remarks>
@@ -29,7 +30,8 @@ namespace OpenSubSpace.Extensions.Plugin.Lua;
 /// Modules start with their arena and stop with it. When the arena's configuration changes,
 /// every module reloads from disk (a failed reload keeps the running version), new names
 /// start and removed ones stop. Players entering and leaving the arena are
-/// <c>player.enter</c>/<c>player.leave</c>; a pack's DATA is <c>ext.data</c>; ship and freq
+/// <c>player.enter</c>/<c>player.leave</c>; a pack's DATA is <c>ext.data</c>; kills are
+/// <c>player.kill</c> and public, team and freq chat is <c>chat.message</c>; ship and freq
 /// changes are asked through <see cref="IFreqManagerEnforcerAdvisor"/>. Load it after
 /// <see cref="ExtensionModule"/>.
 /// </para>
@@ -67,12 +69,16 @@ public sealed class LuaModule(
         _adKey = _arenaManager.AllocateArenaData<ArenaLua>();
         ArenaActionCallback.Register(broker, Callback_ArenaAction);
         PlayerActionCallback.Register(broker, Callback_PlayerAction);
+        KillCallback.Register(broker, Callback_Kill);
+        ChatMessageCallback.Register(broker, Callback_ChatMessage);
         _log.LogM(LogLevel.Info, Name, "Lua server modules loaded.");
         return true;
     }
 
     bool IModule.Unload(IComponentBroker broker)
     {
+        ChatMessageCallback.Unregister(broker, Callback_ChatMessage);
+        KillCallback.Unregister(broker, Callback_Kill);
         PlayerActionCallback.Unregister(broker, Callback_PlayerAction);
         ArenaActionCallback.Unregister(broker, Callback_ArenaAction);
 
@@ -249,6 +255,55 @@ public sealed class LuaModule(
             else
                 host.PlayerLeave(mp);
         }
+    }
+
+    // ---- game events ----
+
+    private void Callback_Kill(Arena arena, Player killer, Player killed, short bounty, short flagCount, short points, Prize green)
+    {
+        LuaModuleHost[] hosts = HostsOf(arena);
+        if (hosts.Length == 0)
+            return;
+        ModulePlayer k = ModulePlayerOf(killer), d = ModulePlayerOf(killed);
+        foreach (LuaModuleHost host in hosts)
+            host.Kill(k, d, bounty, flagCount);
+    }
+
+    // SubspaceServer fires this after it has accepted and sent a message; commands and
+    // messages it drops (a muted player) never reach it.
+    private void Callback_ChatMessage(Arena? arena, Player? player, ChatMessageType type, ChatSound sound, Player? toPlayer, short freq, ReadOnlySpan<char> message)
+    {
+        if (arena is null || player is null || player.Arena != arena || ChatKind(type) is not string kind)
+            return;
+        LuaModuleHost[] hosts = HostsOf(arena);
+        if (hosts.Length == 0)
+            return;
+        ModulePlayer from = ModulePlayerOf(player);
+        string text = message.ToString();
+        int? f = kind == "public" ? null : freq;
+        foreach (LuaModuleHost host in hosts)
+            host.Chat(kind, from, text, f);
+    }
+
+    /// <summary>
+    /// The <c>chat.message</c> kind of a SubspaceServer message type, or <c>null</c> for one a
+    /// module never sees: private, remote, arena (the zone's own), channel, moderator,
+    /// command and sysop messages.
+    /// </summary>
+    public static string? ChatKind(ChatMessageType type) => type switch
+    {
+        ChatMessageType.Pub or ChatMessageType.PubMacro => "public",
+        ChatMessageType.Freq => "team",
+        ChatMessageType.EnemyFreq => "freq",
+        _ => null,
+    };
+
+    private LuaModuleHost[] HostsOf(Arena arena)
+    {
+        if (!arena.TryGetExtraData(_adKey, out ArenaLua? al))
+            return [];
+        lock (al)
+            return [.. al.Hosts];
     }
 
     private static ModulePlayer ModulePlayerOf(Player p) => new(p.Id, p.Name ?? "", (int)p.Ship, p.Freq);

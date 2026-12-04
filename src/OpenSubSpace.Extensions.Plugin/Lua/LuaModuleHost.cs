@@ -108,6 +108,20 @@ public sealed class LuaModuleHost : IServerModuleHost
         return true;
     }, true);
 
+    /// <summary><c>player.kill</c>, after the server recorded a kill in the module's arena.</summary>
+    public void Kill(ModulePlayer killer, ModulePlayer killed, int bounty, int flags) => Guard("player.kill", () =>
+    {
+        Module.Kill(killer, killed, bounty, flags);
+        return true;
+    }, true);
+
+    /// <summary>
+    /// <c>chat.message</c>, after the server accepted a message. <paramref name="kind"/> is a
+    /// spec kind; only public, team and freq messages reach the module.
+    /// </summary>
+    public void Chat(string kind, ModulePlayer from, string text, int? freq) => Guard("chat.message", () =>
+        Module.Chat(kind, from, text, freq), false);
+
     /// <summary><c>ship_change.request</c>. Allowed unless a handler denies it.</summary>
     public bool AskShip(ModulePlayer p, int ship) => Guard("ship_change.request", () =>
         Module.Ask("ship_change.request", Module.PlayerValue(p), DynValue.NewNumber(ship)), true);
