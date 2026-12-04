@@ -1,0 +1,40 @@
+# The matchmaking stats database: PostgreSQL with the subspace-stats-db
+# schema, for SubspaceServer's PostgreSqlGameStats module.
+#
+#   cp .env.example .env    # then set the three passwords
+#   docker compose up -d --build --wait
+#
+# See docs/matchmaking-host-guide.md for wiring a zone to it.
+name: subspace-stats-db
+
+services:
+  db:
+    build: .
+    image: subspace-stats-db:local
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (see .env.example)}
+      STATS_DB_NAME: ${STATS_DB_NAME:-subspacestats}
+      STATS_DB_ZONE_USER: ${STATS_DB_ZONE_USER:-ss_zone}
+      STATS_DB_ZONE_PASSWORD: ${STATS_DB_ZONE_PASSWORD:?set STATS_DB_ZONE_PASSWORD (see .env.example)}
+      STATS_DB_WEB_USER: ${STATS_DB_WEB_USER:-ss_web}
+      STATS_DB_WEB_PASSWORD: ${STATS_DB_WEB_PASSWORD:?set STATS_DB_WEB_PASSWORD (see .env.example)}
+    ports:
+      # Loopback only. A zone on another machine needs a firewall rule and a
+      # pg_hba.conf entry of your own; see the host guide.
+      - "127.0.0.1:${STATS_DB_PORT:-5432}:5432"
+    volumes:
+      - stats-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Ready only once the init script has applied every change script and
+      # the final server is up: during init the image runs a temporary server
+      # on the Unix socket only, so this asks over TCP.
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d \"$$STATS_DB_NAME\" -tAc 'select 1 from migration.db_change_log' | grep -q 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+
+volumes:
+  stats-db-data:
