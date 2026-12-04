@@ -51,8 +51,9 @@ public static class CommandLister
                 continue;
 
             // The arena's own handler describes the command first, then the zone's.
-            RegisteredCommand first = handlers.OrderBy(h => h.Arena is null).First();
-            CommandHelpAttribute? help = handlers.Select(h => HelpOf(h.Name, h.Handler)).FirstOrDefault(a => a is not null);
+            List<RegisteredCommand> ordered = [.. handlers.OrderBy(h => h.Arena is null)];
+            RegisteredCommand first = ordered[0];
+            CommandHelpAttribute? help = ordered.Select(h => HelpOf(h.Name, h.Handler)).FirstOrDefault(a => a is not null);
             CommandTargets declared = 0;
             foreach (RegisteredCommand h in handlers)
                 declared |= (CommandTargets)(byte)((int)(HelpOf(h.Name, h.Handler)?.Targets ?? 0) & 0x0F);

@@ -389,7 +389,8 @@ public static class CommandList
     /// <summary>
     /// Fits a list into one body: if it is over <see cref="MaxBody"/>, help is dropped,
     /// longest first, as the page suggests (the summary stays, and <c>?help</c> still has it).
-    /// Entries past <see cref="MaxCount"/> are left out.
+    /// Entries past <see cref="MaxCount"/> are left out, and so are the last entries of a list
+    /// still too big once every help is gone.
     /// </summary>
     public static List<CommandEntry> Fit(IReadOnlyList<CommandEntry> commands)
     {
@@ -404,6 +405,11 @@ public static class CommandList
                 break;
             size -= Encoding.UTF8.GetByteCount(list[i].Help);
             list[i] = list[i] with { Help = "" };
+        }
+        while (size > MaxBody)
+        {
+            size -= EntrySize(list[^1]);
+            list.RemoveAt(list.Count - 1);
         }
         return list;
     }

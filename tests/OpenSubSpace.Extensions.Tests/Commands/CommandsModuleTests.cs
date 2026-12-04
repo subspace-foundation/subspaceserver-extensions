@@ -106,6 +106,50 @@ public class CommandsModuleTests : ZoneTestBase
     }
 
     [Fact]
+    public void An_arena_command_is_listed_in_its_arena_only()
+    {
+        // The lister compares arenas by identity; a bare instance is enough.
+        var duel = (Arena)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Arena));
+        var other = (Arena)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Arena));
+        RegisteredCommand[] registered =
+        [
+            new("next", null, (CommandDelegate)Command_next, null),
+            new("next", duel, (CommandDelegate)Command_spec, null),
+            new("duel", duel, (CommandDelegate)Command_find, null),
+        ];
+
+        List<CommandEntry> inDuel = CommandLister.Build(registered, duel, _ => true);
+        List<CommandEntry> elsewhere = CommandLister.Build(registered, other, _ => true);
+
+        Assert.Equal(["duel", "next"], inDuel.Select(c => c.Name));
+        // The arena's own handler describes the command there.
+        Assert.Equal("Spectate.", inDuel[1].Summary);
+        Assert.Equal("next", Assert.Single(elsewhere).Name);
+        Assert.Equal("Join the next match.", elsewhere[0].Summary);
+    }
+
+    [Fact]
+    public async Task A_list_too_big_for_a_datagram_goes_in_a_sized_transfer()
+    {
+        await LoadAllAsync();
+        Player p = Granted();
+        for (int i = 0; i < 40; i++)
+            _commandManager.AddCommand($"big{i:00}", Command_next);
+        try
+        {
+            int sized = _network.SentSized.Count;
+            CmdListBody list = Request(p, 0);
+            Assert.Equal(sized + 1, _network.SentSized.Count);
+            Assert.Equal(43, list.Commands.Count);
+        }
+        finally
+        {
+            for (int i = 0; i < 40; i++)
+                _commandManager.RemoveCommand($"big{i:00}", Command_next);
+        }
+    }
+
+    [Fact]
     public async Task The_held_revision_gets_unchanged()
     {
         await LoadAllAsync();
@@ -235,7 +279,8 @@ public sealed class FakeGroups : ICapabilityManager, IGroupManager
     public string GetGroup(Player player) => Group.GetValueOrDefault(player, "default");
 
     public bool HasCapability(Player player, ReadOnlySpan<char> capability) =>
-        GetGroup(player) == "mod" || Default.Contains(capability.ToString().ToLowerInvariant());
+        GetGroup(player) == "mod" || Default.Contains(capability.ToString().ToLowerInvariant())
+        || capability.StartsWith("cmd_big", StringComparison.OrdinalIgnoreCase);
 
     public bool HasCapability(Player player, Arena arena, ReadOnlySpan<char> capability) => HasCapability(player, capability);
 

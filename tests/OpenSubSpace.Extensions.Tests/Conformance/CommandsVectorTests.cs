@@ -107,6 +107,22 @@ public class CommandsVectorTests
     }
 
     [Fact]
+    public void A_list_too_large_without_help_loses_its_last_entries()
+    {
+        string Long(int n) => new('x', n);
+        List<CommandEntry> many = [.. Enumerable.Range(0, CommandList.MaxCount).Select(i =>
+            new CommandEntry($"{Long(28)}{i:0000}", CommandTargets.None, Long(CommandList.MaxCategory),
+                Long(CommandList.MaxArgs), Long(CommandList.MaxSummary), "h"))];
+
+        List<CommandEntry> fitted = CommandList.Fit(many);
+
+        Assert.InRange(fitted.Count, 1, CommandList.MaxCount - 1);
+        Assert.All(fitted, e => Assert.Equal("", e.Help));
+        Assert.Equal(many.Take(fitted.Count).Select(e => e.Name), fitted.Select(e => e.Name));
+        Assert.True(CommandList.Encode(new CmdListBody(1, false, fitted)).Length <= CommandList.MaxBody);
+    }
+
+    [Fact]
     public void Entries_from_help_text_pass_the_page()
     {
         CommandEntry e = CommandList.Entry(
