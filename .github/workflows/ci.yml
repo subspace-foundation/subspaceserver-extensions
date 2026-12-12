@@ -5,7 +5,9 @@ on:
     # and a required check is per commit, so a push run satisfies it. The
     # "t/**" entry can be dropped once pull_request runs start for every PR.
     branches: [main, "t/**"]
-  pull_request:
+  # Merge queue groups: main requires `ci` on each group commit before it merges.
+  # (No pull_request trigger: the t/** push run already covers each PR head.)
+  merge_group:
 
 permissions:
   contents: read
