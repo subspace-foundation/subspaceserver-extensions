@@ -7,7 +7,6 @@ at commit `5ce6b0f76ee9ecba149701791c3ba1ebeca2c671`, under that repository's MI
 
 | Path | Spec page |
 |---|---|
-| `conformance/vectors/pack-format/zone-declaration.json` | `spec/pack-format.md` 0.1.0, the `[Packs]` setting |
 | `conformance/vectors/voice-menu/messages.json` | `spec/voice-menu.md` 0.1.0 |
 | `conformance/vectors/lua-sandbox/` | `spec/lua-sandbox.md` 0.1.0 |
 | `conformance/vectors/lua-server-api/api.json` | `spec/lua-server-api.md` 0.1.0 |
@@ -36,3 +35,6 @@ commit `d02f396fd80d77da3bbfff9681a3acf396e74ce5`.
 
 The test project runs every case in these files. To update them,
 copy the files from a newer commit, change the commit above, and run the tests.
+
+`conformance/vectors/pack-format/zone-declaration.json` (`spec/pack-format.md` 0.6.0, the `[Packs]`
+setting) was copied unchanged at commit `c9b20b9109af88633f5e5b7857f44cac21697e40`.
