@@ -17,9 +17,10 @@ public sealed record PacksSetting(IReadOnlyList<PackRef> Required, IReadOnlyList
 {
     public static PacksSetting Empty { get; } = new([], []);
 
-    /// <summary>Whether <paramref name="id"/> is a pack id: 1–64 of a–z, 0–9, '.', '_', '-'.</summary>
+    /// <summary>Whether <paramref name="id"/> is a pack id: 1–64 of a–z, 0–9, '.', '_', '-', not starting with '.'.</summary>
     public static bool IsValidPackId(string id) =>
         id.Length is >= 1 and <= 64
+        && id[0] != '.'
         && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '_' or '-');
 
     /// <summary>Parses <c>major.minor.patch</c>: decimal, no leading zeros, each part at most 65535.</summary>
@@ -77,7 +78,7 @@ public sealed record PacksSetting(IReadOnlyList<PackRef> Required, IReadOnlyList
                 if (!IsValidPackId(id))
                 {
                     error = new("invalid_pack_id", field,
-                        $"{field} pack id \"{id}\" is not a valid pack id: use lowercase letters, digits, \".\", \"_\" or \"-\" (at most 64).");
+                        $"{field} pack id \"{id}\" is not a valid pack id: use lowercase letters, digits, \".\", \"_\" or \"-\" (at most 64). The id must not start with \".\".");
                     return null;
                 }
 
