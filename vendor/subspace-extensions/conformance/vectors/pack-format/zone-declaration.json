@@ -1,7 +1,7 @@
 {
   "$schema": "../../schema/vectors.schema.json",
   "spec": "pack-format",
-  "spec_version": "0.1.0",
+  "spec_version": "0.6.0",
   "description": "Parsing the [Packs] arena setting.",
   "cases": [
     {
@@ -109,7 +109,7 @@
           "valid": false,
           "code": "invalid_pack_id",
           "where": "Required",
-          "message": "Required pack id \"Voice\" is not a valid pack id: use lowercase letters, digits, \".\", \"_\" or \"-\" (at most 64)."
+          "message": "Required pack id \"Voice\" is not a valid pack id: use lowercase letters, digits, \".\", \"_\" or \"-\" (at most 64). The id must not start with \".\"."
         }
       },
       "tags": [
